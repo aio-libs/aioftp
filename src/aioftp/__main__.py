@@ -97,7 +97,7 @@ else:
 
 ssl_context: ssl.SSLContext | None = None
 if args.ftps != "off":
-    if not all((args.keyfile, args.certfile)):
+    if not args.certfile:
         raise ValueError("certfile and keyfile is required for FTPS")
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(args.certfile, args.keyfile)
