@@ -137,15 +137,24 @@ is not your case (you can check it with logs). Anyway, you can provide your own
 
 Server example
 
+This serves a dedicated directory anonymously, with read-only access on localhost.
+
 .. code-block:: python
 
     import asyncio
+    from pathlib import Path
     import aioftp
 
 
     async def main():
-        server = aioftp.Server()
-        await server.run()
+        root = Path("ftp-root")
+        root.mkdir(exist_ok=True)
+        user = aioftp.User(
+            base_path=root,
+            permissions=[aioftp.Permission("/", readable=True, writable=False)],
+        )
+        server = aioftp.Server([user])
+        await server.run("127.0.0.1", 2121)
 
     asyncio.run(main())
 

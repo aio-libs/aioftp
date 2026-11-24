@@ -684,6 +684,8 @@ class Server:
     :type system_type: :py:class:`str`
     """
 
+    _start_server_ssl: ssl.SSLContext | bool | None
+
     def __init__(
         self,
         users: Sequence[User] | AbstractUserManager | None = None,
@@ -737,6 +739,7 @@ class Server:
         self.throttle_per_user: dict[User | None, StreamThrottle] = {}
         self.encoding = encoding
         self.ssl = ssl
+        self._start_server_ssl = ssl
         self.welcome_message = welcome_message
         self.system_type = system_type
         self.commands_mapping: dict[
@@ -793,16 +796,16 @@ class Server:
         self.connections: dict[StreamIO, Connection] = {}
         self.server_host = host
         self.server_port = port
-        if "ssl" in kwargs:
-            self.ssl = kwargs.pop("ssl")
-        self._start_server_extra_arguments = kwargs
+        ssl = kwargs.pop("ssl", self.ssl)
         self.server = await asyncio.start_server(
             self.dispatcher,
             host,
             port,
-            ssl=self.ssl,
-            **self._start_server_extra_arguments,
+            ssl=ssl,
+            **kwargs,
         )
+        self._start_server_ssl = ssl
+        self._start_server_extra_arguments = kwargs
         for sock in self.server.sockets:
             if sock.family in (socket.AF_INET, socket.AF_INET6):
                 host, port, *_ = sock.getsockname()
@@ -1495,7 +1498,7 @@ class Server:
                         handler_callback,
                         connection.server_host,
                         port,
-                        ssl=self.ssl,
+                        ssl=self._start_server_ssl,
                         **self._start_server_extra_arguments,
                     )
                     connection.passive_server_port = port
@@ -1511,7 +1514,7 @@ class Server:
                 handler_callback,
                 connection.server_host,
                 connection.passive_server_port,
-                ssl=self.ssl,
+                ssl=self._start_server_ssl,
                 **self._start_server_extra_arguments,
             )
         return passive_server
