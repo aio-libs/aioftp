@@ -1,0 +1,22 @@
+exclude = [
+  "ftpbench.py",
+]
+line-length = 120
+src = [
+  "src",
+]
+target-version = "py310"
+
+[lint]
+ignore = [
+  "ASYNC240",
+]
+select = [
+  "ASYNC",
+  "E",
+  "F",
+  "I",
+  "Q",
+  "UP",
+  "W",
+]
