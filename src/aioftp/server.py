@@ -527,6 +527,8 @@ class PathPermissions:
     writable = "writable"
 
     def __init__(self, *permissions: str) -> None:
+        if not permissions:
+            raise ValueError("You have to provide permissions. i.e. ('readable', 'writable')")
         self.permissions = permissions
 
     def __call__(
@@ -555,8 +557,7 @@ class PathPermissions:
                 if not getattr(current_permission, permission):
                     connection.response("550", "permission denied")
                     return True
-                return await f(cls, connection, rest, *args, **kwargs)
-            raise ValueError("You have to provide permissions. i.e. ('readable', 'writable')")
+            return await f(cls, connection, rest, *args, **kwargs)
 
         return wrapper  # type: ignore[return-value]
 
@@ -1119,6 +1120,7 @@ class Server:
             await self.user_manager.notify_logout(connection.user)
         del connection.user
         del connection.logged
+        del connection.rename_from
         state, user, info = await self.user_manager.get_user(rest)
         if state == AbstractUserManager.GetUserResponse.OK:
             code = "230"
