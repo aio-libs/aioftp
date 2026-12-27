@@ -426,6 +426,12 @@ class ConnectionConditions:
                     asyncio.shield(aggregate),
                     timeout,
                 )
+            except asyncio.CancelledError:
+                data = connection.get("data_connection")
+                if data is not None and data in futures and data.cancel():
+                    del connection.data_connection
+                    await asyncio.gather(aggregate, return_exceptions=True)
+                raise
             except asyncio.TimeoutError:
                 for future, message in futures.items():
                     if not future.done():
