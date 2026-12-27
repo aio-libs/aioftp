@@ -59,6 +59,26 @@ async def test_abort_retr_no_wait(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["RETR test.txt", "LIST", "STOR test.txt", "MLSD"])
+async def test_abort_before_data_connection(pair_factory, command):
+    async with pair_factory() as pair:
+        await pair.make_server_files("test.txt")
+        if pair.host == "127.0.0.1":
+            await pair.client.command("PASV", "227")
+        else:
+            await pair.client.command("EPSV", "229")
+        await pair.client.command(command, "150")
+        (connection,) = pair.server.connections.values()
+        pending = connection.future.data_connection
+        assert not pending.done()
+
+        await pair.client.command("ABOR", "426")
+        await pair.client.command(None, "226")
+        assert pending.cancelled()
+        await pair.client.list()
+
+
+@pytest.mark.asyncio
 async def test_nothing_to_abort(pair_factory):
     async with pair_factory() as pair:
         await pair.client.abort()
