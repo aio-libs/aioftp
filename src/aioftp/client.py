@@ -145,14 +145,8 @@ UnixListInfo = TypedDict(
         "link_dst": NotRequired[str],
     },
 )
-
-
 BasicListInfo = dict[str, str]
-
-
 ListInfo = BasicListInfo | UnixListInfo
-
-
 PathWithBasicInfo = tuple[PurePosixPath, BasicListInfo]
 
 
