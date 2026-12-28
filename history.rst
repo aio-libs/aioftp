@@ -1,3 +1,8 @@
+x.x.x (xxxx-xx-xx)
+------------------
+- fix races on login when slow io on path or auth-manager
+Thanks to `DicksonWu654 <https://github.com/DicksonWu654>`_
+
 0.29.0 (2026-12-28)
 -------------------
 - minimal python version upgraded to 3.11

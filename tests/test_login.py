@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 import aioftp
@@ -71,3 +73,31 @@ async def test_pass_after_login(
         await pair.client.login("foo", "bar")
         with expect_codes_in_exception("503"):
             await pair.client.command("PASS baz", ("230", "33x"))
+
+
+class SlowAuthenticateUserManager(aioftp.MemoryUserManager):
+    async def authenticate(self, user, password):
+        await asyncio.sleep(0.05)
+        return await super().authenticate(user, password)
+
+
+@pytest.mark.asyncio
+async def test_pipelined_user_does_not_inherit_pending_pass(
+    pair_factory,
+    Server,
+    expect_codes_in_exception,
+):
+    users = SlowAuthenticateUserManager(
+        [
+            aioftp.User("alice", "alice-pw"),
+            aioftp.User("bob", "bob-pw"),
+        ],
+    )
+    s = Server(users)
+    async with pair_factory(None, s, logged=False) as pair:
+        await pair.client.command("USER alice", "331")
+        await pair.client.stream.write(b"PASS alice-pw\r\nUSER bob\r\n")
+        codes = {(await pair.client.parse_response())[0] for _ in range(2)}
+        assert codes == {"230", "331"}
+        with expect_codes_in_exception("503"):
+            await pair.client.get_current_directory()
