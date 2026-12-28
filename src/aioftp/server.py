@@ -559,12 +559,12 @@ class PathPermissions:
         return wrapper  # type: ignore[return-value]
 
 
-WorkerR = TypeVar("WorkerR")
+AbortableResult = TypeVar("AbortableResult")
 
 
 def abortable(
-    f: Callable[..., Awaitable[WorkerR]],
-) -> Callable[..., Awaitable[WorkerR]]:
+    f: Callable[..., Awaitable[AbortableResult]],
+) -> Callable[..., Awaitable[AbortableResult]]:
     """
     Decorator. Abortable command wrapper. If wrapped task will be cancelled by
     dispatcher, decorator will send ftp codes of successful interrupt.
@@ -1009,7 +1009,6 @@ class Server:
             block_size=self.block_size,
             path_io_factory=self.path_io_factory,
             path_timeout=self.path_timeout,
-            extra_workers=set(),
             response=lambda *args: response_queue.put_nowait(args),
             acquired=False,
             restart_offset=0,
