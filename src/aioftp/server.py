@@ -566,13 +566,13 @@ def abortable(
     f: Callable[..., Awaitable[WorkerR]],
 ) -> Callable[..., Awaitable[WorkerR]]:
     """
-    Decorator. Abortable worker. If wrapped task will be cancelled by
+    Decorator. Abortable command wrapper. If wrapped task will be cancelled by
     dispatcher, decorator will send ftp codes of successful interrupt.
 
     ::
 
         >>> @abortable
-        ... async def worker(self, connection, rest):
+        ... async def command(self, connection, rest):
         ...     ...
 
     """
