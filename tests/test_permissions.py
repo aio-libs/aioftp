@@ -46,6 +46,7 @@ class PathPermissionsServer(aioftp.Server):
         super().__init__(*args, **kwargs)
         self.commands_mapping["rwok"] = self.rwok
 
+    @aioftp.abortable
     @aioftp.ConnectionConditions(aioftp.ConnectionConditions.login_required)
     @aioftp.PathPermissions(
         aioftp.PathPermissions.readable,
@@ -172,6 +173,7 @@ async def test_path_permissions_checks_every_permission(
             super().__init__(*args, **kwargs)
             self.commands_mapping["custom"] = self.custom
 
+        @aioftp.abortable
         @aioftp.ConnectionConditions(aioftp.ConnectionConditions.login_required)
         @aioftp.PathPermissions(
             aioftp.PathPermissions.readable,

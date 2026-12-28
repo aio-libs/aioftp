@@ -251,14 +251,17 @@ async def test_long_login_sequence_fail(
             super().__init__(*args, **kwargs)
             self.commands_mapping["acct"] = self.acct
 
+        @aioftp.abortable
         async def user(self, connection, rest):
             connection.response("331")
             return True
 
+        @aioftp.abortable
         async def pass_(self, connection, rest):
             connection.response("332")
             return True
 
+        @aioftp.abortable
         async def acct(self, connection, rest):
             connection.response("333")
             return True
