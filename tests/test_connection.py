@@ -334,3 +334,72 @@ async def test_client_timeout_passive_connection(pair_factory, Client, monkeypat
             m.setattr("asyncio.open_connection", slow_open_connection)
             with pytest.raises(asyncio.TimeoutError):
                 await pair.client.get_passive_connection()
+
+
+@pytest.mark.asyncio
+async def test_start_ssl_kwarg_does_not_conflict(mocker):
+    ssl_context = object()
+    sock = mocker.Mock()
+    sock.family = 2  # socket.AF_INET
+    sock.getsockname.return_value = ("127.0.0.1", 2121)
+    start_server = mocker.patch(
+        "aioftp.server.asyncio.start_server",
+        new_callable=mocker.AsyncMock,
+    )
+    start_server.return_value.sockets = [sock]
+
+    server = aioftp.Server()
+    await server.start(host="127.0.0.1", port=0, ssl=ssl_context)
+
+    start_server.assert_awaited_once()
+    kwargs = start_server.call_args.kwargs
+    assert kwargs["ssl"] is ssl_context
+    assert start_server.call_args.args[2] == 0
+
+
+@pytest.mark.asyncio
+async def test_start_ssl_override_is_not_persistent(mocker):
+    default_ssl = object()
+    override_ssl = object()
+    start_server = mocker.patch("aioftp.server.asyncio.start_server", new_callable=mocker.AsyncMock)
+    start_server.return_value = mocker.Mock(sockets=[], wait_closed=mocker.AsyncMock())
+    server = aioftp.Server(ssl=default_ssl)
+    await server.start(ssl=override_ssl)
+    assert server.ssl is default_ssl
+    assert server._start_server_ssl is override_ssl
+    await server.close()
+    await server.start()
+    assert start_server.call_args.kwargs["ssl"] is default_ssl
+    await server.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_start_preserves_ssl_default(mocker):
+    default_ssl = object()
+    start_server = mocker.patch("aioftp.server.asyncio.start_server", new_callable=mocker.AsyncMock)
+    start_server.side_effect = OSError("cannot bind")
+    server = aioftp.Server(ssl=default_ssl)
+    with pytest.raises(OSError, match="cannot bind"):
+        await server.start(ssl=None)
+    assert server.ssl is default_ssl
+    assert server._start_server_ssl is default_ssl
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["epsv", "pasv"])
+async def test_start_ssl_override_encrypts_passive_connection(command):
+    from .conftest import ssl_client, ssl_server
+
+    server = aioftp.Server(path_io_factory=aioftp.MemoryPathIO)
+    await server.start("127.0.0.1", ssl=ssl_server)
+    try:
+        async with aioftp.Client.context(
+            "127.0.0.1",
+            server.server_port,
+            ssl=ssl_client,
+            passive_commands=(command,),
+        ) as client:
+            assert await asyncio.wait_for(client.list(), timeout=5) == []
+    finally:
+        await server.close()
+    assert server.ssl is None
