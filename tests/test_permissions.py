@@ -1,3 +1,4 @@
+import asyncio
 import pathlib
 
 import pytest
@@ -215,3 +216,46 @@ async def test_uncovered_path_denied_on_server(
         await pair.client.make_directory("/foo/bar")
         with expect_codes_in_exception("550"):
             await pair.client.make_directory("/bar")
+
+
+class SlowExistsMemoryPathIO(aioftp.MemoryPathIO):
+    async def exists(self, path):
+        await asyncio.sleep(0.05)
+        return await super().exists(path)
+
+
+@pytest.mark.asyncio
+async def test_pipelined_user_does_not_change_pending_command_permissions(
+    pair_factory,
+    Server,
+):
+    s = Server(
+        [
+            aioftp.User(
+                "foo",
+                "bar",
+                permissions=[
+                    aioftp.Permission("/", readable=False, writable=False),
+                    aioftp.Permission("/foo"),
+                ],
+            ),
+            aioftp.User(
+                permissions=[
+                    aioftp.Permission("/", readable=False, writable=False),
+                    aioftp.Permission("/anon", writable=False),
+                ],
+            ),
+        ],
+        path_io_factory=SlowExistsMemoryPathIO,
+    )
+    async with pair_factory(None, s, logged=False) as pair:
+        await pair.client.login("foo", "bar")
+        await pair.make_server_files("/foo/secret.txt")
+        await pair.client.login()
+        reader, writer = await pair.client.get_passive_connection()
+        await pair.client.stream.write(b"DELE /foo/secret.txt\r\nUSER foo\r\n")
+        codes = {(await pair.client.parse_response())[0] for _ in range(2)}
+        writer.close()
+        assert codes == {"550", "331"}
+        await pair.client.command("PASS bar", "230")
+        assert await pair.server_paths_exists("/foo/secret.txt")

@@ -950,6 +950,20 @@ class Server:
             finally:
                 response_queue.task_done()
 
+    def _locked_command(
+        self,
+        lock: asyncio.Lock,
+        f: Callable[..., Awaitable[bool]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> Awaitable[bool]:
+        @functools.wraps(f)
+        async def wrapper() -> bool:
+            async with lock:
+                return await f(*args, **kwargs)
+
+        return wrapper()
+
     async def dispatcher(
         self,
         reader: asyncio.StreamReader,
@@ -991,7 +1005,7 @@ class Server:
             response=lambda *args: response_queue.put_nowait(args),
             acquired=False,
             restart_offset=0,
-            login_lock=asyncio.Lock(),
+            command_lock=asyncio.Lock(),
             _dispatcher=asyncio.current_task(),
         )
         connection.path_io = self.path_io_factory(
@@ -1030,8 +1044,12 @@ class Server:
                         cmd, rest = result
                         f = self.commands_mapping.get(cmd)
                         if f is not None:
+                            if cmd != "abor":
+                                coroutine = self._locked_command(connection.command_lock, f, connection, rest)
+                            else:
+                                coroutine = f(connection, rest)
                             pending.add(
-                                asyncio.create_task(f(connection, rest)),  # type: ignore[arg-type]
+                                asyncio.create_task(coroutine),  # type: ignore[arg-type]
                             )
                             if cmd not in ("retr", "stor", "appe"):
                                 connection.restart_offset = 0
@@ -1114,54 +1132,52 @@ class Server:
         return ok
 
     async def user(self, connection: Connection, rest: str) -> bool:
-        async with connection.login_lock:
-            if connection.future.user.done():
-                await self.user_manager.notify_logout(connection.user)
-            del connection.user
-            del connection.logged
-            del connection.rename_from
-            state, user, info = await self.user_manager.get_user(rest)
-            if state == AbstractUserManager.GetUserResponse.OK:
-                code = "230"
-                connection.logged = True
-                connection.user = user
-            elif state == AbstractUserManager.GetUserResponse.PASSWORD_REQUIRED:
-                code = "331"
-                connection.user = user
-            elif state == AbstractUserManager.GetUserResponse.ERROR:
-                code = "530"
+        if connection.future.user.done():
+            await self.user_manager.notify_logout(connection.user)
+        del connection.user
+        del connection.logged
+        del connection.rename_from
+        state, user, info = await self.user_manager.get_user(rest)
+        if state == AbstractUserManager.GetUserResponse.OK:
+            code = "230"
+            connection.logged = True
+            connection.user = user
+        elif state == AbstractUserManager.GetUserResponse.PASSWORD_REQUIRED:
+            code = "331"
+            connection.user = user
+        elif state == AbstractUserManager.GetUserResponse.ERROR:
+            code = "530"
 
-            if connection.future.user.done():
-                connection.current_directory = connection.user.home_path
-                if connection.user not in self.throttle_per_user:
-                    throttle = StreamThrottle.from_limits(
-                        connection.user.read_speed_limit,
-                        connection.user.write_speed_limit,
-                    )
-                    self.throttle_per_user[connection.user] = throttle
-
-                connection.command_connection.throttles.update(
-                    user_global=self.throttle_per_user[connection.user],
-                    user_per_connection=StreamThrottle.from_limits(
-                        connection.user.read_speed_limit_per_connection,
-                        connection.user.write_speed_limit_per_connection,
-                    ),
+        if connection.future.user.done():
+            connection.current_directory = connection.user.home_path
+            if connection.user not in self.throttle_per_user:
+                throttle = StreamThrottle.from_limits(
+                    connection.user.read_speed_limit,
+                    connection.user.write_speed_limit,
                 )
-            connection.response(code, info)
-            return True
+                self.throttle_per_user[connection.user] = throttle
+
+            connection.command_connection.throttles.update(
+                user_global=self.throttle_per_user[connection.user],
+                user_per_connection=StreamThrottle.from_limits(
+                    connection.user.read_speed_limit_per_connection,
+                    connection.user.write_speed_limit_per_connection,
+                ),
+            )
+        connection.response(code, info)
+        return True
 
     @ConnectionConditions(ConnectionConditions.user_required)
     async def pass_(self, connection: Connection, rest: str) -> bool:
-        async with connection.login_lock:
-            if connection.future.logged.done():
-                code, info = "503", "already logged in"
-            elif await self.user_manager.authenticate(connection.user, rest):
-                connection.logged = True
-                code, info = "230", "normal login"
-            else:
-                code, info = "530", "wrong password"
-            connection.response(code, info)
-            return True
+        if connection.future.logged.done():
+            code, info = "503", "already logged in"
+        elif await self.user_manager.authenticate(connection.user, rest):
+            connection.logged = True
+            code, info = "230", "normal login"
+        else:
+            code, info = "530", "wrong password"
+        connection.response(code, info)
+        return True
 
     async def quit(self, connection: Connection, rest: str | PurePosixPath) -> bool:
         connection.response("221", "bye")
