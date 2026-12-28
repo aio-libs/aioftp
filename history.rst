@@ -1,3 +1,14 @@
+0.29.0 (2026-12-28)
+-------------------
+- minimal python version upgraded to 3.11
+- remove async-timeout package, since asyncio.timeout from python 3.11
+- client `list` more strict on anchors like `.` and `..` in path name
+- replace client `BasicListInfo` as `TypedDict` to plain `dict[str, str]`, since according to rfc all facts are optional
+- update decorators order to fix `abor` behaviour
+- check permissions on creation and ensure all permissions counted
+- skip non-readable paths from list/mlsd output
+Thanks to `Dreamsorcerer <https://github.com/Dreamsorcerer>`_, `Charan Rathore <https://github.com/charan-rathore>`_
+
 0.28.3 (2026-09-19)
 -------------------
 - client `is_dir` should treat `cdir` and `pdir` as a directory too, according to RFC3659 (fixes #211)
