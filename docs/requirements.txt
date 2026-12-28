@@ -1,4 +1,2 @@
-alabaster==0.7.13
-docutils==0.17.1
-sphinx==5.3.0
-typing-extensions>=4.13.2; python_version < '3.11'
+alabaster==1.0.0
+sphinx==9.2.0
