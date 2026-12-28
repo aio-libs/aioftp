@@ -157,7 +157,9 @@ class User:
 
     async def get_permissions(self, path: str | PurePosixPath) -> Permission:
         """
-        Return nearest parent permission for `path`.
+        Return nearest parent permission for `path`. When no permission covers
+        `path` at all, access is denied, so an explicit, but incomplete
+        permission list can't silently grant more than it describes.
 
         :param path: path which permission you want to know
         :type path: :py:class:`str` or :py:class:`pathlib.PurePosixPath`
@@ -166,12 +168,16 @@ class User:
         """
         path = PurePosixPath(path)
         parents = filter(lambda p: p.is_parent(path), self.permissions)
-        perm = min(
+        permissions = min(
             parents,
             key=lambda p: len(path.relative_to(p.path).parts),
-            default=Permission(),
+            default=Permission(path, readable=False, writable=False),
         )
-        return perm
+        return permissions
+
+    async def is_path_readable(self, path: str | PurePosixPath) -> bool:
+        permissions = await self.get_permissions(path)
+        return permissions.readable
 
     def __repr__(self) -> str:
         return (
@@ -1259,6 +1265,10 @@ class Server:
             del connection.data_connection
             async with stream:
                 async for path in connection.path_io.list(real_path):
+                    current_virtual_path = virtual_path / path.name
+                    if not (await connection.user.is_path_readable(current_virtual_path)):
+                        logger.warning("path %s is not readable", current_virtual_path)
+                        continue
                     s = await self.build_mlsx_string(connection, path)
                     b = (s + END_OF_LINE).encode(encoding=self.encoding)
                     await stream.write(b)
@@ -1320,6 +1330,10 @@ class Server:
                 async for path in connection.path_io.list(real_path):
                     if not (await connection.path_io.exists(path)):
                         logger.warning("path %r does not exists", path)
+                        continue
+                    current_virtual_path = virtual_path / path.name
+                    if not (await connection.user.is_path_readable(current_virtual_path)):
+                        logger.warning("path %s is not readable", current_virtual_path)
                         continue
                     s = await self.build_list_string(connection, path)
                     b = (s + END_OF_LINE).encode(encoding=self.encoding)

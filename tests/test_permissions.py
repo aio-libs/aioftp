@@ -1,3 +1,5 @@
+import pathlib
+
 import pytest
 
 import aioftp
@@ -114,3 +116,102 @@ async def test_rename_from_is_dropped_on_user(
             await pair.client.command("RNTO bar.txt", "250")
         assert await pair.server_paths_exists("foo.txt")
         assert await pair.server_paths_exists("bar.txt") is False
+
+
+def hidden_subpath_user():
+    """User, who is allowed to read "/", but not "/secret"."""
+    return aioftp.User(
+        permissions=[
+            aioftp.Permission("/"),
+            aioftp.Permission("/secret", readable=False),
+        ],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw_command", ["MLSD", "LIST"])
+async def test_list_hides_unreadable_paths(pair_factory, Server, raw_command):
+    s = Server([hidden_subpath_user()])
+    async with pair_factory(None, s) as pair:
+        await pair.make_server_files("public/data.txt", "secret/data.txt", size=1)
+        files = await pair.client.list(raw_command=raw_command)
+        assert [path for path, _ in files] == [pathlib.PurePosixPath("public")]
+
+
+@pytest.mark.asyncio
+async def test_list_unreadable_path_denied(
+    pair_factory,
+    Server,
+    expect_codes_in_exception,
+):
+    s = Server([hidden_subpath_user()])
+    async with pair_factory(None, s) as pair:
+        await pair.make_server_files("secret/data.txt", size=1)
+        with expect_codes_in_exception("550"):
+            await pair.client.list("secret")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("permissions", "code"),
+    [
+        ([aioftp.Permission("/")], "200"),
+        ([aioftp.Permission("/", readable=False)], "550"),
+        ([aioftp.Permission("/", writable=False)], "550"),
+    ],
+)
+async def test_path_permissions_checks_every_permission(
+    pair_factory,
+    Server,
+    permissions,
+    code,
+):
+    class CustomServer(aioftp.Server):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.commands_mapping["custom"] = self.custom
+
+        @aioftp.ConnectionConditions(aioftp.ConnectionConditions.login_required)
+        @aioftp.PathPermissions(
+            aioftp.PathPermissions.readable,
+            aioftp.PathPermissions.writable,
+        )
+        async def custom(self, connection, rest):
+            connection.response("200", "")
+            return True
+
+    s = Server([aioftp.User(permissions=permissions)])
+    async with pair_factory(None, s, server_factory=CustomServer) as pair:
+        await pair.client.command("custom /foo", code)
+
+
+@pytest.mark.asyncio
+async def test_default_permissions_allow_everything():
+    user = aioftp.User()
+    permission = await user.get_permissions("/foo/bar")
+    assert permission.readable
+    assert permission.writable
+
+
+@pytest.mark.asyncio
+async def test_uncovered_path_denied():
+    user = aioftp.User(permissions=[aioftp.Permission("/foo")])
+    permission = await user.get_permissions("/foo/bar")
+    assert permission.readable
+    assert permission.writable
+    permission = await user.get_permissions("/bar")
+    assert not permission.readable
+    assert not permission.writable
+
+
+@pytest.mark.asyncio
+async def test_uncovered_path_denied_on_server(
+    pair_factory,
+    Server,
+    expect_codes_in_exception,
+):
+    s = Server([aioftp.User(permissions=[aioftp.Permission("/foo")])])
+    async with pair_factory(None, s) as pair:
+        await pair.client.make_directory("/foo/bar")
+        with expect_codes_in_exception("550"):
+            await pair.client.make_directory("/bar")
