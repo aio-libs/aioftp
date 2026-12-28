@@ -579,13 +579,19 @@ def abortable(
 
     @functools.wraps(f)
     async def wrapper(cls: "Server", connection: Connection, *args: Any, **kwargs: Any) -> Any:
-        try:
+        command_task = asyncio.current_task()
+        if command_task in connection.command_tasks:
             return await f(cls, connection, *args, **kwargs)
-        except asyncio.CancelledError:
-            connection.response("426", "transfer aborted")
-            connection.response("226", "abort successful")
-        finally:
-            connection.command_tasks.discard(asyncio.current_task())
+        else:
+            try:
+                connection.command_tasks.add(command_task)
+                async with connection.command_lock:
+                    return await f(cls, connection, *args, **kwargs)
+            except asyncio.CancelledError:
+                connection.response("426", "transfer aborted")
+                connection.response("226", "abort successful")
+            finally:
+                connection.command_tasks.discard(command_task)
 
     return wrapper
 
@@ -1037,20 +1043,11 @@ class Server:
                             return
                     # this is parse_command result
                     elif isinstance(result, tuple):
-                        pending.add(
-                            asyncio.create_task(self.parse_command(stream)),
-                        )
+                        pending.add(asyncio.create_task(self.parse_command(stream)))
                         cmd, rest = result
                         f = self.commands_mapping.get(cmd)
                         if f is not None:
-                            if cmd != "abor":
-                                coroutine = self._locked_command(connection.command_lock, f, connection, rest)
-                            else:
-                                coroutine = f(connection, rest)
-                            command_task: asyncio.Task[Any] = asyncio.create_task(coroutine)  # type: ignore[arg-type]
-                            pending.add(command_task)
-                            if cmd != "abor":
-                                connection.command_tasks.add(command_task)
+                            pending.add(asyncio.create_task(f(connection, rest)))  # type: ignore[arg-type]
                             if cmd not in ("retr", "stor", "appe"):
                                 connection.restart_offset = 0
                         else:
@@ -1633,7 +1630,6 @@ class Server:
 
     @ConnectionConditions(ConnectionConditions.login_required)
     async def abor(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        logger.info(f"{connection.command_tasks = }")
         if connection.command_tasks:
             for task in connection.command_tasks:
                 task.cancel()
