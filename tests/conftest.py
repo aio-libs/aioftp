@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 import trustme
-from async_timeout import timeout
 from siosocks.io.asyncio import socks_server_handler
 
 import aioftp
@@ -76,7 +75,7 @@ def pair_factory(request):
             self.logged = logged
             self.do_quit = do_quit
             self.host = host
-            self.timeout = timeout(1)
+            self.timeout = asyncio.timeout(1)
 
         async def make_server_files(self, *paths, size=None, atom=b"-"):
             if size is None:
