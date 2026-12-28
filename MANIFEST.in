@@ -1,5 +1,4 @@
 include README.rst
 include license.txt
 include history.rst
-include .ruff.toml
 recursive-include tests *
