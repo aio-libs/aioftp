@@ -72,7 +72,7 @@ pyftpdlib 1.5.2
 Dependencies
 ------------
 
-- Python 3.10+
+- Python 3.11+
 
 0.13.0 is the last version which supports python 3.5.3+
 
@@ -83,6 +83,8 @@ Dependencies
 0.22.3 is the last version which supports python 3.8+
 
 0.26.3 is the last version which supports python 3.9+
+
+0.28.3 is the last version which supports python 3.10+
 
 License
 -------

@@ -5,17 +5,10 @@ import functools
 import locale
 import socket
 import ssl
-import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, MutableMapping
 from contextlib import contextmanager
-from typing import Any, Generic, Protocol, TypeVar, overload
-
-if sys.version_info >= (3, 11):
-    from typing import ParamSpec, Self
-else:
-    from typing_extensions import ParamSpec, Self
-
+from typing import Any, Generic, ParamSpec, Protocol, Self, TypeVar, overload
 
 __all__ = (
     "with_timeout",

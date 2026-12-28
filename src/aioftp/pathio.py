@@ -13,12 +13,16 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import (
     TYPE_CHECKING,
     Any,
+    Concatenate,
     Generic,
     Literal,
     NamedTuple,
+    ParamSpec,
     Protocol,
+    Self,
     TypedDict,
     TypeVar,
+    Unpack,
     overload,
 )
 
@@ -30,14 +34,6 @@ from .common import (
     with_timeout,
 )
 from .errors import PathIOError
-
-if sys.version_info >= (3, 11):
-    from typing import Concatenate, ParamSpec, Self, Unpack
-else:
-    from typing import Concatenate
-
-    from typing_extensions import ParamSpec, Self, Unpack
-
 
 if TYPE_CHECKING:
     from _typeshed import OpenBinaryMode, ReadableBuffer
@@ -396,7 +392,7 @@ class AbstractPathIO(Generic[PathType], abc.ABC):
         :return: file-object
         """
 
-    def open(self, *args: Unpack[tuple[PathType]], **kwargs: Unpack[_OpenKwargs]) -> AsyncPathIOContext:
+    def open(self, *args: *tuple[PathType], **kwargs: Unpack[_OpenKwargs]) -> AsyncPathIOContext:
         """
         Create instance of :py:class:`aioftp.pathio.AsyncPathIOContext`,
         parameters passed to :py:meth:`aioftp.AbstractPathIO._open`

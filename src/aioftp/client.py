@@ -5,7 +5,6 @@ import contextlib
 import logging
 import re
 import ssl
-import sys
 from collections.abc import AsyncGenerator, Sequence
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -13,8 +12,11 @@ from types import TracebackType
 from typing import (
     Any,
     Literal,
+    NotRequired,
     Protocol,
+    Self,
     TypedDict,
+    Unpack,
     overload,
 )
 
@@ -39,11 +41,6 @@ from .common import (
     wrap_into_codes,
     wrap_with_container,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import NotRequired, Self, Unpack
-else:
-    from typing_extensions import NotRequired, Self, Unpack
 
 try:
     from siosocks.io.asyncio import open_connection

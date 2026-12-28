@@ -8,11 +8,10 @@ import os
 import socket
 import ssl
 import stat
-import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, TypedDict, TypeVar
+from typing import Any, Concatenate, Literal, ParamSpec, TypedDict, TypeVar, Unpack
 
 from . import errors, pathio
 from .common import (
@@ -26,14 +25,6 @@ from .common import (
     setlocale,
     wrap_with_container,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Concatenate, ParamSpec, Unpack  # type: ignore[assignment,unused-ignore]
-else:
-    from typing import Concatenate
-
-    from typing_extensions import ParamSpec, Unpack
-
 
 __all__ = (
     "Permission",
@@ -432,7 +423,7 @@ class ConnectionConditions:
                     asyncio.shield(aggregate),
                     timeout,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 for future, message in futures.items():
                     if not future.done():
                         if self.fail_info is None:
