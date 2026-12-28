@@ -934,7 +934,7 @@ class Client(BaseClient):
         class AsyncLister(AbstractAsyncLister[PathWithInfo]):
             stream: DataConnectionThrottleStreamIO | None = None
 
-            async def _new_stream(cls, local_path: PathLike) -> DataConnectionThrottleStreamIO:  # type: ignore[return]
+            async def _new_stream(cls, local_path: PathLike) -> DataConnectionThrottleStreamIO:
                 cls.path = local_path
                 cls.parse_line: ParseListLineCallable = self.parse_mlsx_line
                 if raw_command not in [None, "MLSD", "LIST"]:
