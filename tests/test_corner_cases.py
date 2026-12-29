@@ -12,7 +12,6 @@ async def test_server_side_exception(pair_factory):
             super().__init__(*args, **kwargs)
             self.commands_mapping["custom"] = self.custom
 
-        @aioftp.abortable
         async def custom(*args, **kwargs):
             raise RuntimeError("Test error")
 

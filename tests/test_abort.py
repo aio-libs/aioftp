@@ -144,10 +144,11 @@ async def test_command_stack_abort(pair_factory, Server):
     async with pair_factory(None, s) as pair:
         await pair.make_server_files("/foo/secret.txt")
         await pair.client.stream.write(b"MLST /foo/secret.txt\r\n" * 3)
-        await asyncio.sleep(0.01)
-        await pair.client.abort()
+        await pair.client.stream.write(b"ABOR\r\n")
         for _ in range(2):
             code, info = await pair.client.parse_response()
-            assert str(code) == "426"
-            code, info = await pair.client.parse_response()
-            assert str(code) == "226"
+            assert str(code) == "250"
+        code, info = await pair.client.parse_response()
+        assert str(code) == "426"
+        code, info = await pair.client.parse_response()
+        assert str(code) == "226"

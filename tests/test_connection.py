@@ -116,6 +116,8 @@ async def test_pasv_connection_port_reused(
         w.close()
         await pair.client.quit()
         pair.client.close()
+        priority, port = await pair.server.available_data_ports.get()
+        await pair.server.available_data_ports.put((priority, port))
         assert pair.server.available_data_ports.qsize() == 1
         await pair.client.connect(
             pair.server.server_host,
@@ -251,17 +253,14 @@ async def test_long_login_sequence_fail(
             super().__init__(*args, **kwargs)
             self.commands_mapping["acct"] = self.acct
 
-        @aioftp.abortable
         async def user(self, connection, rest):
             connection.response("331")
             return True
 
-        @aioftp.abortable
         async def pass_(self, connection, rest):
             connection.response("332")
             return True
 
-        @aioftp.abortable
         async def acct(self, connection, rest):
             connection.response("333")
             return True
