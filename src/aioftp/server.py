@@ -27,16 +27,15 @@ from .common import (
 )
 
 __all__ = (
-    "Permission",
-    "User",
     "AbstractUserManager",
-    "MemoryUserManager",
     "AvailableConnections",
     "ConnectionConditions",
+    "MemoryUserManager",
     "PathConditions",
     "PathPermissions",
-    "worker",
+    "Permission",
     "Server",
+    "User",
 )
 
 
@@ -559,35 +558,6 @@ class PathPermissions:
         return wrapper  # type: ignore[return-value]
 
 
-WorkerR = TypeVar("WorkerR")
-
-
-def worker(
-    f: Callable[["Server", Connection, Any], Awaitable[WorkerR]],
-) -> Callable[["Server", Connection, Any], Awaitable[WorkerR]]:
-    """
-    Decorator. Abortable worker. If wrapped task will be cancelled by
-    dispatcher, decorator will send ftp codes of successful interrupt.
-
-    ::
-
-        >>> @worker
-        ... async def worker(self, connection, rest):
-        ...     ...
-
-    """
-
-    @functools.wraps(f)
-    async def wrapper(cls: "Server", connection: Connection, rest: str | PurePosixPath) -> None:
-        try:
-            await f(cls, connection, rest)
-        except asyncio.CancelledError:
-            connection.response("426", "transfer aborted")
-            connection.response("226", "abort successful")
-
-    return wrapper  # type: ignore[return-value]
-
-
 class AsyncIOStartServerKwargs(TypedDict, total=False):
     loop: asyncio.events.AbstractEventLoop | None
     limit: int
@@ -741,7 +711,6 @@ class Server:
             str,
             Callable[[Connection, str], Awaitable[bool]] | Callable[[Connection, str | PurePosixPath], Awaitable[bool]],
         ] = {
-            "abor": self.abor,
             "appe": self.appe,
             "cdup": self.cdup,
             "cwd": self.cwd,
@@ -867,7 +836,7 @@ class Server:
         logger.debug(line)
         await stream.write((line + END_OF_LINE).encode(encoding=self.encoding))
 
-    async def write_response(self, stream: StreamIO, code: str, lines: str = "", list: bool = False) -> None:
+    async def write_response(self, stream: StreamIO, code: str, lines: str = "", with_body: bool = False) -> None:
         """
         :py:func:`asyncio.coroutine`
 
@@ -882,23 +851,44 @@ class Server:
         :param lines: line or lines, which are response information
         :type lines: :py:class:`str` or :py:class:`collections.Iterable`
 
-        :param list: if true, then lines will be sended without code prefix.
-            This is useful for **LIST** FTP command and some others.
-        :type list: :py:class:`bool`
+        :param with_body: if true, then body lines will be sended without code prefix.
+            This is useful for **MLST** FTP command and some others.
+        :type with_body: :py:class:`bool`
         """
         lines_: tuple[str, ...] = wrap_with_container(lines)
         write = functools.partial(self.write_line, stream)
-        if list:
+        if with_body:
             head, *body, tail = lines_
             await write(code + "-" + head)
             for line in body:
                 await write(" " + line)
             await write(code + " " + tail)
         else:
-            *body, tail = lines_
-            for line in body:
+            *head_list, tail = lines_
+            for line in head_list:
                 await write(code + "-" + line)
             await write(code + " " + tail)
+
+    _QUEUE_DONE_SENTINEL = object()
+
+    async def response_writer(self, stream: StreamIO, response_queue: asyncio.Queue[Any]) -> None:
+        """
+        :py:func:`asyncio.coroutine`
+
+        Worker for write_response with current connection. Get data to response
+        from queue, this is for right order of responses.
+
+        :param stream: command connection stream
+        :type connection: :py:class:`aioftp.StreamIO`
+
+        :param response_queue:
+        :type response_queue: :py:class:`asyncio.Queue`
+        """
+        while True:
+            args = await response_queue.get()
+            if args is self._QUEUE_DONE_SENTINEL:
+                break
+            await self.write_response(stream, *args)
 
     async def parse_command(self, stream: StreamIO, censor_commands: tuple[str] = ("pass",)) -> tuple[str, str]:
         """
@@ -929,26 +919,67 @@ class Server:
 
         return cmd.lower(), rest
 
-    async def response_writer(self, stream: StreamIO, response_queue: asyncio.Queue[Any]) -> None:
+    async def command_parser(self, connection: Connection, command_queue: asyncio.Queue[tuple[str, str]]) -> None:
         """
         :py:func:`asyncio.coroutine`
 
-        Worker for write_response with current connection. Get data to response
-        from queue, this is for right order of responses. Exits if received
-        :py:class:`None`.
+        Worker for parse_command with current connection. Get commands from stream
+        and put them into the queue.
 
-        :param stream: command connection stream
-        :type connection: :py:class:`aioftp.StreamIO`
+        :param connection: connection object
+        :type connection: :py:class:`aioftp.Connection`
 
-        :param response_queue:
-        :type response_queue: :py:class:`asyncio.Queue`
+        :param command_queue: queue to put parsed commands into
+        :type command_queue: :py:class:`asyncio.Queue`
         """
         while True:
-            args = await response_queue.get()
+            command, rest = await self.parse_command(connection.command_connection)
+            await command_queue.put((command, rest))
+            if command == "abor":
+                connection.abort_event.set()
+
+    async def command_consumer(self, connection: Connection, command_queue: asyncio.Queue[tuple[str, str]]) -> None:
+        while True:
+            command, rest = await command_queue.get()
+            if command == "abor":
+                if connection.abort_event.is_set():
+                    connection.response("226", "nothing to abort")
+                    connection.abort_event.clear()
+                continue
+
+            f = self.commands_mapping.get(command)
+            if f is None:
+                connection.response("502", f"{command!r} not implemented")
+                continue
+
+            f_task: asyncio.Task[bool] = asyncio.create_task(f(connection, rest))  # type: ignore[arg-type]
+            abort_event_task = asyncio.create_task(connection.abort_event.wait())
             try:
-                await self.write_response(stream, *args)
-            finally:
-                response_queue.task_done()
+                await asyncio.wait([f_task, abort_event_task], return_when=asyncio.FIRST_COMPLETED)
+            except asyncio.CancelledError:
+                f_task.cancel()
+                abort_event_task.cancel()
+                await asyncio.wait([f_task, abort_event_task])
+                raise
+
+            if connection.abort_event.is_set():
+                f_task.cancel()
+                await asyncio.wait([f_task])
+                connection.response("426", "transfer aborted")
+                connection.response("226", "abort successful")
+                connection.abort_event.clear()
+            else:
+                abort_event_task.cancel()
+                await asyncio.wait([abort_event_task])
+                try:
+                    ok = f_task.result()
+                except errors.PathIOError:
+                    connection.response("451", "file system error")
+                    continue
+                if not ok:
+                    connection.quit_event.set()
+                if command not in ("retr", "stor", "appe", "rest"):
+                    connection.restart_offset = 0
 
     async def dispatcher(
         self,
@@ -974,6 +1005,9 @@ class Server:
             write_timeout=self.socket_timeout,
         )
         response_queue: asyncio.Queue[Any] = asyncio.Queue()
+        command_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1)
+        abort_event = asyncio.Event()
+        quit_event = asyncio.Event()
         connection = Connection(
             client_host=host,
             client_port=port,
@@ -987,86 +1021,60 @@ class Server:
             block_size=self.block_size,
             path_io_factory=self.path_io_factory,
             path_timeout=self.path_timeout,
-            extra_workers=set(),
             response=lambda *args: response_queue.put_nowait(args),
             acquired=False,
             restart_offset=0,
-            login_lock=asyncio.Lock(),
+            abort_event=abort_event,
+            quit_event=quit_event,
             _dispatcher=asyncio.current_task(),
         )
         connection.path_io = self.path_io_factory(
             timeout=self.path_timeout,
             connection=connection,
         )
-        pending = {
-            asyncio.create_task(self.greeting(connection, "")),
-            asyncio.create_task(self.response_writer(stream, response_queue)),
-            asyncio.create_task(self.parse_command(stream)),
-        }
         self.connections[key] = connection
-        try:
-            while True:
-                done, pending = await asyncio.wait(
-                    pending | connection.extra_workers,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                connection.extra_workers -= done
-                for task in done:
-                    try:
-                        result = task.result()
-                    except errors.PathIOError:
-                        connection.response("451", "file system error")
-                        continue
-                    # this is "command" result
-                    if isinstance(result, bool):
-                        if not result:
-                            await response_queue.join()
-                            return
-                    # this is parse_command result
-                    elif isinstance(result, tuple):
-                        pending.add(
-                            asyncio.create_task(self.parse_command(stream)),
-                        )
-                        cmd, rest = result
-                        f = self.commands_mapping.get(cmd)
-                        if f is not None:
-                            pending.add(
-                                asyncio.create_task(f(connection, rest)),  # type: ignore[arg-type]
-                            )
-                            if cmd not in ("retr", "stor", "appe"):
-                                connection.restart_offset = 0
-                        else:
-                            message = f"{cmd!r} not implemented"
-                            connection.response("502", message)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("dispatcher caught exception")
-        finally:
-            logger.info("closing connection from %s:%s", host, port)
-            tasks_to_wait = []
-            if not asyncio.get_running_loop().is_closed():
-                for task in pending | connection.extra_workers:
-                    task.cancel()
-                    tasks_to_wait.append(task)
-                if connection.future.passive_server.done():
-                    connection.passive_server.close()
-                    if self.available_data_ports is not None:
-                        port = connection.passive_server_port
-                        self.available_data_ports.put_nowait((0, port))
-                if connection.future.data_connection.done():
-                    connection.data_connection.close()
-                stream.close()
-            if connection.acquired:
-                self.available_connections.release()
-            if connection.future.user.done():
-                task = asyncio.create_task(
-                    self.user_manager.notify_logout(connection.user),
-                )
-                tasks_to_wait.append(task)
-            self.connections.pop(key)
-            if tasks_to_wait:
-                await asyncio.wait(tasks_to_wait)
+        async with asyncio.TaskGroup() as tg:
+            try:
+                response_writer_task = tg.create_task(self.response_writer(stream, response_queue))
+                command_parser_task = command_consumer_task = None
+
+                if await self.greeting(connection):
+                    command_parser_task = tg.create_task(self.command_parser(connection, command_queue))
+                    command_consumer_task = tg.create_task(self.command_consumer(connection, command_queue))
+
+                    await quit_event.wait()
+
+                    command_parser_task.cancel()
+                    command_consumer_task.cancel()
+
+                await response_queue.put(self._QUEUE_DONE_SENTINEL)
+                await response_writer_task
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("dispatcher caught exception")
+            finally:
+                logger.info("closing connection from %s:%s", host, port)
+                if not asyncio.get_running_loop().is_closed():
+                    if connection.future.passive_server.done():
+                        connection.passive_server.close()
+                        if self.available_data_ports is not None:
+                            port = connection.passive_server_port
+                            self.available_data_ports.put_nowait((0, port))
+                    if connection.future.data_connection.done():
+                        connection.data_connection.close()
+                    stream.close()
+                if connection.acquired:
+                    self.available_connections.release()
+                if connection.future.user.done():
+                    await self.user_manager.notify_logout(connection.user)
+                self.connections.pop(key)
+
+                response_writer_task.cancel()
+                if command_parser_task is not None:
+                    command_parser_task.cancel()
+                if command_consumer_task is not None:
+                    command_consumer_task.cancel()
 
     @staticmethod
     def get_paths(
@@ -1103,7 +1111,7 @@ class Server:
             resolved_virtual_path = PurePosixPath("/")
         return real_path, resolved_virtual_path
 
-    async def greeting(self, connection: Connection, rest: str | PurePosixPath) -> bool:
+    async def greeting(self, connection: Connection) -> bool:
         if self.available_connections.locked():
             ok, code, info = False, "421", "Too many connections"
         else:
@@ -1114,54 +1122,52 @@ class Server:
         return ok
 
     async def user(self, connection: Connection, rest: str) -> bool:
-        async with connection.login_lock:
-            if connection.future.user.done():
-                await self.user_manager.notify_logout(connection.user)
-            del connection.user
-            del connection.logged
-            del connection.rename_from
-            state, user, info = await self.user_manager.get_user(rest)
-            if state == AbstractUserManager.GetUserResponse.OK:
-                code = "230"
-                connection.logged = True
-                connection.user = user
-            elif state == AbstractUserManager.GetUserResponse.PASSWORD_REQUIRED:
-                code = "331"
-                connection.user = user
-            elif state == AbstractUserManager.GetUserResponse.ERROR:
-                code = "530"
+        if connection.future.user.done():
+            await self.user_manager.notify_logout(connection.user)
+        del connection.user
+        del connection.logged
+        del connection.rename_from
+        state, user, info = await self.user_manager.get_user(rest)
+        if state == AbstractUserManager.GetUserResponse.OK:
+            code = "230"
+            connection.logged = True
+            connection.user = user
+        elif state == AbstractUserManager.GetUserResponse.PASSWORD_REQUIRED:
+            code = "331"
+            connection.user = user
+        elif state == AbstractUserManager.GetUserResponse.ERROR:
+            code = "530"
 
-            if connection.future.user.done():
-                connection.current_directory = connection.user.home_path
-                if connection.user not in self.throttle_per_user:
-                    throttle = StreamThrottle.from_limits(
-                        connection.user.read_speed_limit,
-                        connection.user.write_speed_limit,
-                    )
-                    self.throttle_per_user[connection.user] = throttle
-
-                connection.command_connection.throttles.update(
-                    user_global=self.throttle_per_user[connection.user],
-                    user_per_connection=StreamThrottle.from_limits(
-                        connection.user.read_speed_limit_per_connection,
-                        connection.user.write_speed_limit_per_connection,
-                    ),
+        if connection.future.user.done():
+            connection.current_directory = connection.user.home_path
+            if connection.user not in self.throttle_per_user:
+                throttle = StreamThrottle.from_limits(
+                    connection.user.read_speed_limit,
+                    connection.user.write_speed_limit,
                 )
-            connection.response(code, info)
-            return True
+                self.throttle_per_user[connection.user] = throttle
+
+            connection.command_connection.throttles.update(
+                user_global=self.throttle_per_user[connection.user],
+                user_per_connection=StreamThrottle.from_limits(
+                    connection.user.read_speed_limit_per_connection,
+                    connection.user.write_speed_limit_per_connection,
+                ),
+            )
+        connection.response(code, info)
+        return True
 
     @ConnectionConditions(ConnectionConditions.user_required)
     async def pass_(self, connection: Connection, rest: str) -> bool:
-        async with connection.login_lock:
-            if connection.future.logged.done():
-                code, info = "503", "already logged in"
-            elif await self.user_manager.authenticate(connection.user, rest):
-                connection.logged = True
-                code, info = "230", "normal login"
-            else:
-                code, info = "530", "wrong password"
-            connection.response(code, info)
-            return True
+        if connection.future.logged.done():
+            code, info = "503", "already logged in"
+        elif await self.user_manager.authenticate(connection.user, rest):
+            connection.logged = True
+            code, info = "230", "normal login"
+        else:
+            code, info = "530", "wrong password"
+        connection.response(code, info)
+        return True
 
     async def quit(self, connection: Connection, rest: str | PurePosixPath) -> bool:
         connection.response("221", "bye")
@@ -1241,39 +1247,35 @@ class Server:
         return s
 
     @ConnectionConditions(
+        ConnectionConditions.data_connection_made,
+        wait=True,
+        fail_code="425",
+        fail_info="Can't open data connection",
+    )
+    async def _mlsd_worker(self, connection: Connection, rest: str | PurePosixPath) -> None:
+        real_path, virtual_path = self.get_paths(connection, rest)
+        stream = connection.data_connection
+        del connection.data_connection
+        async with stream:
+            async for path in connection.path_io.list(real_path):
+                current_virtual_path = virtual_path / path.name
+                if not (await connection.user.is_path_readable(current_virtual_path)):
+                    logger.warning("path %s is not readable", current_virtual_path)
+                    continue
+                s = await self.build_mlsx_string(connection, path)
+                b = (s + END_OF_LINE).encode(encoding=self.encoding)
+                await stream.write(b)
+        connection.response("200", "mlsd transfer done")
+
+    @ConnectionConditions(
         ConnectionConditions.login_required,
         ConnectionConditions.passive_server_started,
     )
     @PathConditions(PathConditions.path_must_exists)
     @PathPermissions(PathPermissions.readable)
     async def mlsd(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        @worker
-        @ConnectionConditions(
-            ConnectionConditions.data_connection_made,
-            wait=True,
-            fail_code="425",
-            fail_info="Can't open data connection",
-        )
-        async def mlsd_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
-            stream = connection.data_connection
-            del connection.data_connection
-            async with stream:
-                async for path in connection.path_io.list(real_path):
-                    current_virtual_path = virtual_path / path.name
-                    if not (await connection.user.is_path_readable(current_virtual_path)):
-                        logger.warning("path %s is not readable", current_virtual_path)
-                        continue
-                    s = await self.build_mlsx_string(connection, path)
-                    b = (s + END_OF_LINE).encode(encoding=self.encoding)
-                    await stream.write(b)
-            connection.response("200", "mlsd transfer done")
-            return True
-
-        real_path, virtual_path = self.get_paths(connection, rest)
-        coro = mlsd_worker(self, connection, rest)
-        task: asyncio.Task[bool] = asyncio.create_task(coro)  # type: ignore[arg-type]
-        connection.extra_workers.add(task)
         connection.response("150", "mlsd transfer started")
+        await self._mlsd_worker(connection, rest)
         return True
 
     @staticmethod
@@ -1304,42 +1306,38 @@ class Server:
         return s
 
     @ConnectionConditions(
+        ConnectionConditions.data_connection_made,
+        wait=True,
+        fail_code="425",
+        fail_info="Can't open data connection",
+    )
+    async def _list_worker(self, connection: Connection, rest: str | PurePosixPath) -> None:
+        real_path, virtual_path = self.get_paths(connection, rest)
+        stream = connection.data_connection
+        del connection.data_connection
+        async with stream:
+            async for path in connection.path_io.list(real_path):
+                if not (await connection.path_io.exists(path)):
+                    logger.warning("path %r does not exists", path)
+                    continue
+                current_virtual_path = virtual_path / path.name
+                if not (await connection.user.is_path_readable(current_virtual_path)):
+                    logger.warning("path %s is not readable", current_virtual_path)
+                    continue
+                s = await self.build_list_string(connection, path)
+                b = (s + END_OF_LINE).encode(encoding=self.encoding)
+                await stream.write(b)
+        connection.response("226", "list transfer done")
+
+    @ConnectionConditions(
         ConnectionConditions.login_required,
         ConnectionConditions.passive_server_started,
     )
     @PathConditions(PathConditions.path_must_exists)
     @PathPermissions(PathPermissions.readable)
     async def list(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        @worker
-        @ConnectionConditions(
-            ConnectionConditions.data_connection_made,
-            wait=True,
-            fail_code="425",
-            fail_info="Can't open data connection",
-        )
-        async def list_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
-            stream = connection.data_connection
-            del connection.data_connection
-            async with stream:
-                async for path in connection.path_io.list(real_path):
-                    if not (await connection.path_io.exists(path)):
-                        logger.warning("path %r does not exists", path)
-                        continue
-                    current_virtual_path = virtual_path / path.name
-                    if not (await connection.user.is_path_readable(current_virtual_path)):
-                        logger.warning("path %s is not readable", current_virtual_path)
-                        continue
-                    s = await self.build_list_string(connection, path)
-                    b = (s + END_OF_LINE).encode(encoding=self.encoding)
-                    await stream.write(b)
-            connection.response("226", "list transfer done")
-            return True
-
-        real_path, virtual_path = self.get_paths(connection, rest)
-        coro = list_worker(self, connection, rest)
-        task: asyncio.Task[bool] = asyncio.create_task(coro)  # type: ignore[arg-type]
-        connection.extra_workers.add(task)
         connection.response("150", "list transfer started")
+        await self._list_worker(connection, rest)
         return True
 
     @ConnectionConditions(ConnectionConditions.login_required)
@@ -1367,7 +1365,7 @@ class Server:
     @PathConditions(PathConditions.path_must_not_exists)
     @PathPermissions(PathPermissions.writable)
     async def rnto(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        real_path, virtual_path = self.get_paths(connection, rest)
+        real_path, _ = self.get_paths(connection, rest)
         rename_from = connection.rename_from
         del connection.rename_from
         await connection.path_io.rename(rename_from, real_path)
@@ -1381,9 +1379,32 @@ class Server:
     )
     @PathPermissions(PathPermissions.writable)
     async def dele(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        real_path, virtual_path = self.get_paths(connection, rest)
+        real_path, _ = self.get_paths(connection, rest)
         await connection.path_io.unlink(real_path)
         connection.response("250", "")
+        return True
+
+    @ConnectionConditions(
+        ConnectionConditions.data_connection_made,
+        wait=True,
+        fail_code="425",
+        fail_info="Can't open data connection",
+    )
+    async def _stor_worker(self, connection: Connection, rest: str | PurePosixPath, mode: str = "wb") -> bool:
+        real_path, _ = self.get_paths(connection, rest)
+        stream = connection.data_connection
+        del connection.data_connection
+        if connection.restart_offset:
+            file_mode = "r+b"
+        else:
+            file_mode = mode
+        file_out = connection.path_io.open(real_path, mode=file_mode)
+        async with file_out, stream:
+            if connection.restart_offset:
+                await file_out.seek(connection.restart_offset)
+            async for data in stream.iter_by_block(connection.block_size):
+                await file_out.write(data)
+        connection.response("226", "data transfer done")
         return True
 
     @ConnectionConditions(
@@ -1392,39 +1413,31 @@ class Server:
     )
     @PathPermissions(PathPermissions.writable)
     async def stor(self, connection: Connection, rest: str | PurePosixPath, mode: str = "wb") -> bool:
-        @worker
-        @ConnectionConditions(
-            ConnectionConditions.data_connection_made,
-            wait=True,
-            fail_code="425",
-            fail_info="Can't open data connection",
-        )
-        async def stor_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
-            stream = connection.data_connection
-            del connection.data_connection
-            if connection.restart_offset:
-                file_mode = "r+b"
-            else:
-                file_mode = mode
-            file_out = connection.path_io.open(real_path, mode=file_mode)
-            async with file_out, stream:
-                if connection.restart_offset:
-                    await file_out.seek(connection.restart_offset)
-                async for data in stream.iter_by_block(connection.block_size):
-                    await file_out.write(data)
-            connection.response("226", "data transfer done")
-            return True
-
-        real_path, virtual_path = self.get_paths(connection, rest)
+        real_path, _ = self.get_paths(connection, rest)
         if await connection.path_io.is_dir(real_path.parent):
-            coro = stor_worker(self, connection, rest)
-            task: asyncio.Task[bool] = asyncio.create_task(coro)  # type: ignore[arg-type]
-            connection.extra_workers.add(task)
-            code, info = "150", "data transfer started"
+            connection.response("150", "data transfer started")
+            await self._stor_worker(connection, rest, mode)
         else:
-            code, info = "550", "path unreachable"
-        connection.response(code, info)
+            connection.response("550", "path unreachable")
         return True
+
+    @ConnectionConditions(
+        ConnectionConditions.data_connection_made,
+        wait=True,
+        fail_code="425",
+        fail_info="Can't open data connection",
+    )
+    async def _retr_worker(self, connection: Connection, rest: str | PurePosixPath) -> None:
+        real_path, _ = self.get_paths(connection, rest)
+        stream = connection.data_connection
+        del connection.data_connection
+        file_in = connection.path_io.open(real_path, mode="rb")
+        async with file_in, stream:
+            if connection.restart_offset:
+                await file_in.seek(connection.restart_offset)
+            async for data in file_in.iter_by_block(connection.block_size):
+                await stream.write(data)
+        connection.response("226", "data transfer done")
 
     @ConnectionConditions(
         ConnectionConditions.login_required,
@@ -1436,30 +1449,8 @@ class Server:
     )
     @PathPermissions(PathPermissions.readable)
     async def retr(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        @worker
-        @ConnectionConditions(
-            ConnectionConditions.data_connection_made,
-            wait=True,
-            fail_code="425",
-            fail_info="Can't open data connection",
-        )
-        async def retr_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
-            stream = connection.data_connection
-            del connection.data_connection
-            file_in = connection.path_io.open(real_path, mode="rb")
-            async with file_in, stream:
-                if connection.restart_offset:
-                    await file_in.seek(connection.restart_offset)
-                async for data in file_in.iter_by_block(connection.block_size):
-                    await stream.write(data)
-            connection.response("226", "data transfer done")
-            return True
-
-        real_path, virtual_path = self.get_paths(connection, rest)
-        coro = retr_worker(self, connection, rest)
-        task: asyncio.Task[bool] = asyncio.create_task(coro)  # type: ignore[arg-type]
-        connection.extra_workers.add(task)
         connection.response("150", "data transfer started")
+        await self._retr_worker(connection, rest)
         return True
 
     @ConnectionConditions(ConnectionConditions.login_required)
@@ -1542,7 +1533,7 @@ class Server:
             try:
                 connection.passive_server = await coro
             except errors.NoAvailablePort:
-                connection.response("421", ["no free ports"])
+                connection.response("421", "no free ports")
                 return False
             code, info_template = "227", "listen socket created {address}"
         else:
@@ -1558,7 +1549,7 @@ class Server:
                     host = self.ipv4_pasv_forced_response_address
                 break
         else:
-            connection.response("503", ["this server started in ipv6 mode"])
+            connection.response("503", "this server started in ipv6 mode")
             return False
 
         nums = tuple(map(int, host.split("."))) + (port >> 8, port & 0xFF)
@@ -1583,7 +1574,7 @@ class Server:
                 )
 
         if rest:
-            code, info = "522", ["custom protocols support not implemented"]
+            code, info = "522", "custom protocols support not implemented"
             connection.response(code, info)
             return False
         if not connection.future.passive_server.done():
@@ -1591,31 +1582,22 @@ class Server:
             try:
                 connection.passive_server = await coro
             except errors.NoAvailablePort:
-                connection.response("421", ["no free ports"])
+                connection.response("421", "no free ports")
                 return False
-            code, info = "229", ["listen socket created"]
+            code, info = "229", "listen socket created"
         else:
-            code, info = "229", ["listen socket already exists"]
+            code, info = "229", "listen socket already exists"
 
         for sock in connection.passive_server.sockets:
             if sock.family in (socket.AF_INET, socket.AF_INET6):
                 _, port, *_ = sock.getsockname()
                 break
 
-        info[0] += f" (|||{port}|)"
+        info += f" (|||{port}|)"
         if connection.future.data_connection.done():
             connection.data_connection.close()
             del connection.data_connection
         connection.response(code, info)
-        return True
-
-    @ConnectionConditions(ConnectionConditions.login_required)
-    async def abor(self, connection: Connection, rest: str | PurePosixPath) -> bool:
-        if connection.extra_workers:
-            for worker in connection.extra_workers:
-                worker.cancel()
-        else:
-            connection.response("226", "nothing to abort")
         return True
 
     async def appe(self, connection: Connection, rest: str | PurePosixPath) -> bool:
@@ -1632,6 +1614,5 @@ class Server:
         return True
 
     async def syst(self, connection: Connection, rest: str) -> bool:
-        """Return system type."""
         connection.response("215", self.system_type)
         return True

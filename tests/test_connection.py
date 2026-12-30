@@ -116,6 +116,8 @@ async def test_pasv_connection_port_reused(
         w.close()
         await pair.client.quit()
         pair.client.close()
+        priority, port = await pair.server.available_data_ports.get()
+        await pair.server.available_data_ports.put((priority, port))
         assert pair.server.available_data_ports.qsize() == 1
         await pair.client.connect(
             pair.server.server_host,

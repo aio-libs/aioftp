@@ -93,7 +93,9 @@ async def test_multiply_connections_relogin_balanced(
         for c in clients[:-1]:
             await c.connect(s.server_host, s.server_port)
             await c.login()
+        connection = next(iter(s.connections.values()))
         await clients[0].quit()
+        await connection._dispatcher
         await clients[-1].connect(s.server_host, s.server_port)
         await clients[-1].login()
         for c in clients[1:]:

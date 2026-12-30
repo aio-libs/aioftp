@@ -130,3 +130,25 @@ async def test_data_connection_wait_timeout(pair_factory, Server):
         assert not data_connection.cancelled()
         async with pair.client.download_stream("test.txt") as stream:
             assert await stream.read() == b"-" * aioftp.DEFAULT_BLOCK_SIZE * 3
+
+
+class SlowExistsMemoryPathIO(aioftp.MemoryPathIO):
+    async def exists(self, path):
+        await asyncio.sleep(0.05)
+        return await super().exists(path)
+
+
+@pytest.mark.asyncio
+async def test_command_stack_abort(pair_factory, Server):
+    s = Server(path_io_factory=SlowExistsMemoryPathIO)
+    async with pair_factory(None, s) as pair:
+        await pair.make_server_files("/foo/secret.txt")
+        await pair.client.stream.write(b"MLST /foo/secret.txt\r\n" * 3)
+        await pair.client.stream.write(b"ABOR\r\n")
+        for _ in range(2):
+            code, info = await pair.client.parse_response()
+            assert str(code) == "250"
+        code, info = await pair.client.parse_response()
+        assert str(code) == "426"
+        code, info = await pair.client.parse_response()
+        assert str(code) == "226"

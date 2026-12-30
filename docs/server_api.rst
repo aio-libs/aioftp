@@ -7,8 +7,6 @@ Server API
     :members: start, close, serve_forever, run
     :show-inheritance:
 
-.. autofunction :: aioftp.server.worker
-
 .. autoclass :: aioftp.User
     :members:
 
