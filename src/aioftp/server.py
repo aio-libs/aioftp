@@ -1036,14 +1036,17 @@ class Server:
         async with asyncio.TaskGroup() as tg:
             try:
                 response_writer_task = tg.create_task(self.response_writer(stream, response_queue))
-                command_parser_task = tg.create_task(self.command_parser(connection, command_queue))
-                command_consumer_task = tg.create_task(self.command_consumer(connection, command_queue))
+                command_parser_task = command_consumer_task = None
 
                 if await self.greeting(connection):
+                    command_parser_task = tg.create_task(self.command_parser(connection, command_queue))
+                    command_consumer_task = tg.create_task(self.command_consumer(connection, command_queue))
+
                     await quit_event.wait()
 
-                command_parser_task.cancel()
-                command_consumer_task.cancel()
+                    command_parser_task.cancel()
+                    command_consumer_task.cancel()
+
                 await response_queue.put(self._QUEUE_DONE_SENTINEL)
                 await response_writer_task
             except asyncio.CancelledError:
@@ -1068,8 +1071,10 @@ class Server:
                 self.connections.pop(key)
 
                 response_writer_task.cancel()
-                command_parser_task.cancel()
-                command_consumer_task.cancel()
+                if command_parser_task is not None:
+                    command_parser_task.cancel()
+                if command_consumer_task is not None:
+                    command_consumer_task.cancel()
 
     @staticmethod
     def get_paths(
