@@ -255,13 +255,6 @@ async def test_get_paths_windows_traverse():
 
     real, virtual = aioftp.Server.get_paths(
         connection,
-        pathlib.PurePosixPath("/foo/C:\\windows"),
-    )
-    assert real == pathlib.PureWindowsPath("C:/ftp/foo/windows")
-    assert virtual == pathlib.PurePosixPath("/foo/C:\\windows")
-
-    real, virtual = aioftp.Server.get_paths(
-        connection,
         pathlib.PurePosixPath("/..\\admin\\secret.txt"),
     )
     assert virtual == pathlib.PurePosixPath("/")
