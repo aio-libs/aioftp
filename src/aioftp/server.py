@@ -716,7 +716,6 @@ class Server:
             "cwd": self.cwd,
             "dele": self.dele,
             "epsv": self.epsv,
-            "greeting": self.greeting,
             "list": self.list,
             "mkd": self.mkd,
             "mlsd": self.mlsd,
@@ -955,7 +954,13 @@ class Server:
 
             f_task: asyncio.Task[bool] = asyncio.create_task(f(connection, rest))  # type: ignore[arg-type]
             abort_event_task = asyncio.create_task(connection.abort_event.wait())
-            await asyncio.wait([f_task, abort_event_task], return_when=asyncio.FIRST_COMPLETED)
+            try:
+                await asyncio.wait([f_task, abort_event_task], return_when=asyncio.FIRST_COMPLETED)
+            except asyncio.CancelledError:
+                f_task.cancel()
+                abort_event_task.cancel()
+                await asyncio.wait([f_task, abort_event_task])
+                raise
 
             if connection.abort_event.is_set():
                 f_task.cancel()
@@ -964,6 +969,8 @@ class Server:
                 connection.response("226", "abort successful")
                 connection.abort_event.clear()
             else:
+                abort_event_task.cancel()
+                await asyncio.wait([abort_event_task])
                 try:
                     ok = f_task.result()
                 except errors.PathIOError:
@@ -1027,13 +1034,13 @@ class Server:
         )
         self.connections[key] = connection
         async with asyncio.TaskGroup() as tg:
-            command_queue.put_nowait(("greeting", ""))
             try:
                 response_writer_task = tg.create_task(self.response_writer(stream, response_queue))
                 command_parser_task = tg.create_task(self.command_parser(connection, command_queue))
                 command_consumer_task = tg.create_task(self.command_consumer(connection, command_queue))
 
-                await quit_event.wait()
+                if await self.greeting(connection):
+                    await quit_event.wait()
 
                 command_parser_task.cancel()
                 command_consumer_task.cancel()
@@ -1099,7 +1106,7 @@ class Server:
             resolved_virtual_path = PurePosixPath("/")
         return real_path, resolved_virtual_path
 
-    async def greeting(self, connection: Connection, rest: str | PurePosixPath) -> bool:
+    async def greeting(self, connection: Connection) -> bool:
         if self.available_connections.locked():
             ok, code, info = False, "421", "Too many connections"
         else:
