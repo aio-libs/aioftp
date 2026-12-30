@@ -251,11 +251,25 @@ async def test_get_paths_windows_traverse():
     base_path = pathlib.PureWindowsPath("C:\\ftp")
     user = aioftp.User()
     user.base_path = base_path
-    connection = aioftp.Connection(current_directory=base_path, user=user)
-    virtual_path = pathlib.PurePosixPath("/foo/C:\\windows")
-    real_path, resolved_virtual_path = aioftp.Server.get_paths(
+    connection = aioftp.Connection(current_directory=pathlib.PurePosixPath("/"), user=user)
+
+    real, virtual = aioftp.Server.get_paths(
         connection,
-        virtual_path,
+        pathlib.PurePosixPath("/foo/C:\\windows"),
     )
-    assert real_path == pathlib.PureWindowsPath("C:/ftp/foo/C:/windows")
-    assert resolved_virtual_path == pathlib.PurePosixPath("/foo/C:\\windows")
+    assert real == pathlib.PureWindowsPath("C:/ftp/foo/windows")
+    assert virtual == pathlib.PurePosixPath("/foo/C:\\windows")
+
+    real, virtual = aioftp.Server.get_paths(
+        connection,
+        pathlib.PurePosixPath("/..\\admin\\secret.txt"),
+    )
+    assert virtual == pathlib.PurePosixPath("/")
+    assert real == base_path
+
+    real, virtual = aioftp.Server.get_paths(
+        connection,
+        pathlib.PurePosixPath("foo\\bar\\..\\admin\\secret.txt"),
+    )
+    assert virtual == pathlib.PurePosixPath("/foo\\bar\\..\\admin\\secret.txt")
+    assert real == base_path / "foo" / "admin" / "secret.txt"
