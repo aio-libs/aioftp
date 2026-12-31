@@ -10,7 +10,7 @@ import ssl
 import stat
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, WindowsPath
 from typing import Any, Concatenate, Literal, ParamSpec, TypedDict, TypeVar, Unpack
 
 from . import errors, pathio
@@ -1104,7 +1104,7 @@ class Server:
                 resolved_virtual_path = resolved_virtual_path.parent
             else:
                 resolved_virtual_path /= part
-        base_path = connection.user.base_path
+        base_path: Path = connection.user.base_path
         real_path = base_path / str(resolved_virtual_path.relative_to("/"))
         if not real_path.is_relative_to(base_path):
             real_path = base_path
@@ -1117,7 +1117,14 @@ class Server:
         if not resolved_real_path.is_relative_to(base_path):
             resolved_real_path = base_path
         # rebuild virtual path based on real path
-        resolved_virtual_path = PurePosixPath("/", *resolved_real_path.relative_to(base_path).parts)
+        parts: tuple[str, ...] = resolved_real_path.relative_to(base_path).parts
+        if isinstance(base_path, WindowsPath):
+            resolved_virtual_path = PurePosixPath("/")
+            for part in parts:
+                part = part.rstrip(". ").lower()
+                resolved_virtual_path /= part
+        else:
+            resolved_virtual_path = PurePosixPath("/", *parts)
         return resolved_real_path, resolved_virtual_path
 
     async def greeting(self, connection: Connection) -> bool:
