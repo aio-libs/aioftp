@@ -1,6 +1,6 @@
 import datetime as dt
 import math
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
 import pytest
@@ -271,6 +271,7 @@ async def test_server_parent_directory_on_download(pair_factory, Client):
 
         with (
             patch("aioftp.client.Path", PureWindowsPath),
+            patch("aioftp.server.Path", PurePosixPath),
             pytest.raises(ValueError),
         ):
             await pair.client.download("/", "/user")
