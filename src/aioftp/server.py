@@ -1098,14 +1098,8 @@ class Server:
         virtual_path = PurePosixPath(path)
         if not virtual_path.is_absolute():
             virtual_path = connection.current_directory / virtual_path
-        resolved_virtual_path = PurePosixPath("/")
-        for part in virtual_path.parts[1:]:
-            if part == "..":
-                resolved_virtual_path = resolved_virtual_path.parent
-            else:
-                resolved_virtual_path /= part
         base_path = connection.user.base_path
-        real_path = base_path / str(resolved_virtual_path.relative_to("/"))
+        real_path = base_path / str(virtual_path.relative_to("/"))
         resolved_real_path = base_path
         for part in real_path.relative_to(base_path).parts:
             if part == "..":
@@ -1114,7 +1108,8 @@ class Server:
                 resolved_real_path /= part
         if not resolved_real_path.is_relative_to(base_path):
             resolved_real_path = base_path
-            resolved_virtual_path = PurePosixPath("/")
+        # rebuild virtual path based on real path
+        resolved_virtual_path = PurePosixPath("/", *resolved_real_path.relative_to(base_path).parts)
         return resolved_real_path, resolved_virtual_path
 
     async def greeting(self, connection: Connection) -> bool:

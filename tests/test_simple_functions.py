@@ -264,5 +264,5 @@ async def test_get_paths_windows_traverse():
         connection,
         pathlib.PurePosixPath("foo\\bar\\..\\admin\\secret.txt"),
     )
-    assert virtual == pathlib.PurePosixPath("/foo\\bar\\..\\admin\\secret.txt")
+    assert virtual == pathlib.PurePosixPath("/foo/admin/secret.txt")
     assert real == base_path / "foo" / "admin" / "secret.txt"
