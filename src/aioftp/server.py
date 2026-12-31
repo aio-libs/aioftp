@@ -10,7 +10,7 @@ import ssl
 import stat
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from pathlib import Path, PurePosixPath, WindowsPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Concatenate, Literal, ParamSpec, TypedDict, TypeVar, Unpack
 
 from . import errors, pathio
@@ -22,6 +22,7 @@ from .common import (
     StreamIO,
     StreamThrottle,
     ThrottleStreamIO,
+    maybe_sanitize_windows_path,
     setlocale,
     wrap_with_container,
 )
@@ -63,7 +64,7 @@ class Permission:
         readable: bool = True,
         writable: bool = True,
     ) -> None:
-        self.path = PurePosixPath(path)
+        self.path = maybe_sanitize_windows_path(Path(path))
         self.readable = readable
         self.writable = writable
 
@@ -1117,14 +1118,8 @@ class Server:
         if not resolved_real_path.is_relative_to(base_path):
             resolved_real_path = base_path
         # rebuild virtual path based on real path
-        parts: tuple[str, ...] = resolved_real_path.relative_to(base_path).parts
-        if isinstance(base_path, WindowsPath):
-            resolved_virtual_path = PurePosixPath("/")
-            for part in parts:
-                part = part.rstrip(". ").lower()
-                resolved_virtual_path /= part
-        else:
-            resolved_virtual_path = PurePosixPath("/", *parts)
+        sanitized = maybe_sanitize_windows_path(resolved_real_path.relative_to(base_path))
+        resolved_virtual_path = PurePosixPath("/") / sanitized
         return resolved_real_path, resolved_virtual_path
 
     async def greeting(self, connection: Connection) -> bool:

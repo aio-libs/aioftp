@@ -3,11 +3,13 @@ import asyncio
 import collections
 import functools
 import locale
+import os
 import socket
 import ssl
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, MutableMapping
 from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 from typing import Any, Generic, ParamSpec, Protocol, Self, TypeVar, overload
 
 __all__ = (
@@ -864,3 +866,15 @@ class Connection(collections.defaultdict[str, asyncio.Future[Any]]):
     def __delattr__(self, name: str) -> None:
         if name in self:
             self.pop(name)
+
+
+def maybe_sanitize_windows_path(path: Path) -> PurePosixPath:
+    if os.name != "nt":
+        return PurePosixPath(path)
+
+    resolved_parts = []
+    for part in path.parts:
+        part = part.rstrip(". ").lower()
+        resolved_parts.append(part)
+    resolved_path = PurePosixPath(*resolved_parts)
+    return resolved_path
