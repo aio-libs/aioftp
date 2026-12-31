@@ -1,6 +1,7 @@
 import datetime as dt
 import math
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
+from unittest.mock import patch
 
 import pytest
 
@@ -252,3 +253,24 @@ async def test_stat_mlst(pair_factory):
                 received.timestamp(),
                 abs_tol=10,
             )
+
+
+@pytest.mark.asyncio
+async def test_server_parent_directory_on_download(pair_factory, Client):
+    async with pair_factory(
+        client=Client(
+            path_io_factory=aioftp.MemoryPathIO,
+        ),
+    ) as pair:
+        assert len(pair.server.connections) == 1
+        connection = next(iter(pair.server.connections.values()))
+        path_io: aioftp.MemoryPathIO = connection.path_io
+        p = PurePosixPath("/..\\admin\\secret.txt")
+        async with path_io.open(p, "wb") as f:
+            await f.write(b"secret")
+
+        with (
+            patch("aioftp.client.Path", PureWindowsPath),
+            pytest.raises(ValueError),
+        ):
+            await pair.client.download("/", "/user")
