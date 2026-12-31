@@ -1106,6 +1106,8 @@ class Server:
                 resolved_virtual_path /= part
         base_path = connection.user.base_path
         real_path = base_path / str(resolved_virtual_path.relative_to("/"))
+        if not real_path.is_relative_to(base_path):
+            real_path = base_path
         resolved_real_path = base_path
         for part in real_path.relative_to(base_path).parts:
             if part == "..":
