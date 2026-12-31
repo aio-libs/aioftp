@@ -1,6 +1,6 @@
 import datetime as dt
 import math
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
 import pytest
