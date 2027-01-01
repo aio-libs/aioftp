@@ -64,7 +64,7 @@ class Permission:
         readable: bool = True,
         writable: bool = True,
     ) -> None:
-        self.path = maybe_sanitize_windows_path(Path(path))
+        self.path = maybe_sanitize_windows_path(PurePosixPath(path))
         self.readable = readable
         self.writable = writable
 
@@ -135,7 +135,7 @@ class User:
         self.login = login
         self.password = password
         self.base_path = Path(base_path)
-        self.home_path = PurePosixPath(home_path)
+        self.home_path = maybe_sanitize_windows_path(PurePosixPath(home_path))
         if not self.home_path.is_absolute():
             raise errors.PathIsNotAbsolute(home_path)
         self.permissions: Sequence[Permission] = permissions or [Permission()]
@@ -1118,7 +1118,8 @@ class Server:
         if not resolved_real_path.is_relative_to(base_path):
             resolved_real_path = base_path
         # rebuild virtual path based on real path
-        sanitized = maybe_sanitize_windows_path(resolved_real_path.relative_to(base_path))
+        relative = resolved_real_path.relative_to(base_path)
+        sanitized = maybe_sanitize_windows_path(PurePosixPath(relative))
         resolved_virtual_path = PurePosixPath("/") / sanitized
         return resolved_real_path, resolved_virtual_path
 

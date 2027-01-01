@@ -9,7 +9,7 @@ import ssl
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, MutableMapping
 from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any, Generic, ParamSpec, Protocol, Self, TypeVar, overload
 
 __all__ = (
@@ -868,7 +868,7 @@ class Connection(collections.defaultdict[str, asyncio.Future[Any]]):
             self.pop(name)
 
 
-def maybe_sanitize_windows_path(path: Path) -> PurePosixPath:
+def maybe_sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
     if os.name != "nt":
         return PurePosixPath(path)
 

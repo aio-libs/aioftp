@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import itertools
 import pathlib
+from unittest.mock import patch
 
 import pytest
 
@@ -273,3 +274,13 @@ async def test_get_paths_windows_traverse():
     )
     assert virtual == pathlib.PurePosixPath("/")
     assert real == base_path
+
+    with patch("os.name", "nt"):
+        origin = pathlib.PurePosixPath("/PaTh. /FiLe.TxT..  ..")
+        real, virtual = aioftp.Server.get_paths(
+            connection,
+            origin,
+        )
+        print(real, virtual)
+        assert virtual == pathlib.PurePosixPath("/path/file.txt")
+        assert real.parts == base_path.parts + origin.parts[1:]
