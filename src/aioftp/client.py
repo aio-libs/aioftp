@@ -1290,7 +1290,11 @@ class Client(BaseClient):
                         resolved_destination_current = resolved_destination_current.parent
                     else:
                         resolved_destination_current /= part
-                if not resolved_destination_current.is_relative_to(destination_path):
+                # on windows joining a part like "C:.." drops the drive and leaves ".."
+                if (
+                    not resolved_destination_current.is_relative_to(destination_path)
+                    or ".." in resolved_destination_current.relative_to(destination_path).parts
+                ):
                     raise ValueError("Parent directory traversal is not allowed")
 
                 if info["type"] in ("file", "dir"):
