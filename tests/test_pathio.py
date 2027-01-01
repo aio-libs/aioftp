@@ -324,3 +324,11 @@ async def test_memory_path_io_under_windows():
         assert await io.is_file(file_path)
         async with io.open(file_path, mode="rb") as file:
             assert await file.read() == b"data"
+
+
+def test_resolve(path_io, temp_dir):
+    path = temp_dir / "foo" / ".." / "bar"
+    if isinstance(path_io, aioftp.MemoryPathIO):
+        assert path_io.resolve(path) == path
+    else:
+        assert path_io.resolve(path) == temp_dir.resolve() / "bar"

@@ -275,3 +275,50 @@ async def test_server_parent_directory_on_download(pair_factory, Client):
             pytest.raises(ValueError),
         ):
             await pair.client.download("/", "/user")
+
+
+@pytest.mark.asyncio
+async def test_download_link_out_of_destination(pair_factory, Client, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    try:
+        (destination / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("can't create links here")
+
+    async with pair_factory(Client(path_io_factory=aioftp.PathIO)) as pair:
+        await pair.make_server_files("link/evil.txt", size=1)
+        with pytest.raises(ValueError):
+            await pair.client.download("/", destination, write_into=True)
+        assert not list(outside.iterdir())
+
+        await pair.client.download("/", tmp_path / "clean", write_into=True)
+        assert (tmp_path / "clean" / "link" / "evil.txt").read_bytes() == b"-"
+
+
+@pytest.mark.asyncio
+async def test_server_link_out_of_base_path(pair_factory, Server, tmp_path, expect_codes_in_exception):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_bytes(b"secret")
+    base_path = tmp_path / "base"
+    base_path.mkdir()
+    (base_path / "own.txt").write_bytes(b"own")
+    try:
+        (base_path / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("can't create links here")
+
+    server = Server([aioftp.User(base_path=base_path)], path_io_factory=aioftp.PathIO)
+    async with pair_factory(None, server) as pair:
+        async with pair.client.download_stream("own.txt") as stream:
+            assert await stream.read() == b"own"
+        with expect_codes_in_exception("550"):
+            async with pair.client.download_stream("link/secret.txt"):
+                pass
+        with expect_codes_in_exception("451"):
+            async with pair.client.upload_stream("link/new.txt"):
+                pass
+        assert [path.name for path in outside.iterdir()] == ["secret.txt"]

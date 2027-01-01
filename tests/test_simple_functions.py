@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import itertools
+import os
 import pathlib
 from unittest.mock import patch
 
@@ -252,7 +253,11 @@ async def test_get_paths_windows_traverse():
     base_path = pathlib.PureWindowsPath("C:\\ftp")
     user = aioftp.User()
     user.base_path = base_path
-    connection = aioftp.Connection(current_directory=pathlib.PurePosixPath("/"), user=user)
+    connection = aioftp.Connection(
+        current_directory=pathlib.PurePosixPath("/"),
+        user=user,
+        path_io=aioftp.MemoryPathIO(),
+    )
 
     real, virtual = aioftp.Server.get_paths(
         connection,
@@ -261,12 +266,13 @@ async def test_get_paths_windows_traverse():
     assert virtual == pathlib.PurePosixPath("/")
     assert real == base_path
 
+    # memory path io can't resolve "..", so the path is not trusted
     real, virtual = aioftp.Server.get_paths(
         connection,
         pathlib.PurePosixPath("foo\\bar\\..\\admin\\secret.txt"),
     )
-    assert virtual == pathlib.PurePosixPath("/foo/admin/secret.txt")
-    assert real == base_path / "foo" / "admin" / "secret.txt"
+    assert virtual == pathlib.PurePosixPath("/")
+    assert real == base_path
 
     real, virtual = aioftp.Server.get_paths(
         connection,
@@ -284,6 +290,161 @@ async def test_get_paths_windows_traverse():
         print(real, virtual)
         assert virtual == pathlib.PurePosixPath("/path/file.txt")
         assert real.parts == base_path.parts + origin.parts[1:]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/secret.txt::$DATA",
+        "/secret.txt:stream",
+        "/private::$INDEX_ALLOCATION/secret.txt",
+        "/x/C:../C:../admin/secret.txt",
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_paths_windows_colon(path):
+    base_path = pathlib.PureWindowsPath("C:\\ftp")
+    user = aioftp.User()
+    user.base_path = base_path
+    connection = aioftp.Connection(
+        current_directory=pathlib.PurePosixPath("/"),
+        user=user,
+        path_io=aioftp.MemoryPathIO(),
+    )
+    with patch("os.name", "nt"):
+        real, virtual = aioftp.Server.get_paths(connection, path)
+    assert virtual == pathlib.PurePosixPath("/")
+    assert real == base_path
+
+
+def make_real_connection(base_path, **kwargs):
+    return aioftp.Connection(
+        current_directory=pathlib.PurePosixPath("/"),
+        user=aioftp.User(base_path=base_path, **kwargs),
+        path_io=aioftp.PathIO(),
+    )
+
+
+def make_link(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("can't create links here")
+
+
+@pytest.mark.asyncio
+async def test_get_paths_real_path(tmp_path):
+    base_path = tmp_path / "base"
+    (base_path / "foo").mkdir(parents=True)
+    connection = make_real_connection(base_path)
+    real, virtual = aioftp.Server.get_paths(connection, "/foo/bar/../baz.txt")
+    assert virtual == pathlib.PurePosixPath("/foo/baz.txt")
+    assert real == base_path.resolve() / "foo" / "baz.txt"
+
+
+@pytest.mark.asyncio
+async def test_get_paths_base_path_is_link(tmp_path):
+    (tmp_path / "data" / "foo").mkdir(parents=True)
+    make_link(tmp_path / "base", tmp_path / "data")
+    connection = make_real_connection(tmp_path / "base")
+    real, virtual = aioftp.Server.get_paths(connection, "/foo")
+    assert virtual == pathlib.PurePosixPath("/foo")
+    assert real == (tmp_path / "data" / "foo").resolve()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/dir_link",
+        "/dir_link/secret.txt",
+        "/dir_link/new.txt",
+        "/file_link",
+        "/broken_link",
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_paths_link_out_of_base_path(tmp_path, path):
+    base_path = tmp_path / "base"
+    base_path.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret")
+    make_link(base_path / "dir_link", outside)
+    make_link(base_path / "file_link", outside / "secret.txt")
+    make_link(base_path / "broken_link", outside / "new.txt")
+    connection = make_real_connection(base_path)
+    real, virtual = aioftp.Server.get_paths(connection, path)
+    assert virtual == pathlib.PurePosixPath("/")
+    assert real == base_path
+
+
+@pytest.mark.asyncio
+async def test_get_paths_link_to_denied_directory(tmp_path):
+    base_path = tmp_path / "base"
+    (base_path / "private").mkdir(parents=True)
+    (base_path / "public").mkdir()
+    make_link(base_path / "public" / "link", base_path / "private")
+    permissions = [
+        aioftp.Permission("/"),
+        aioftp.Permission("/private", readable=False, writable=False),
+    ]
+    connection = make_real_connection(base_path, permissions=permissions)
+    real, virtual = aioftp.Server.get_paths(connection, "/public/link/secret.txt")
+    assert virtual == pathlib.PurePosixPath("/private/secret.txt")
+    assert real == base_path.resolve() / "private" / "secret.txt"
+    assert not await connection.user.is_path_readable(virtual)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names, which only windows understands")
+@pytest.mark.parametrize(
+    ("path", "same_file"),
+    [
+        ("/PRIVATE FOLDER/SECRET.TXT", True),
+        ("/private folder./secret.txt", True),
+        ("/private folder\\secret.txt", True),
+        ("/private folder::$INDEX_ALLOCATION/secret.txt", True),
+        ("/private folder/secret.txt::$DATA", True),
+        ("/private folder/secret.txt:stream", False),
+        ("/x/{drive}../{drive}../outside/secret.txt", False),
+        ("/..\\outside\\secret.txt", False),
+        ("/{outside}\\secret.txt", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_paths_windows_real_path(tmp_path, path, same_file):
+    base_path = tmp_path / "base"
+    (base_path / "private folder").mkdir(parents=True)
+    (base_path / "private folder" / "secret.txt").write_text("secret")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret")
+    connection = make_real_connection(base_path)
+    path = path.format(drive=base_path.resolve().drive, outside=outside)
+    real, virtual = aioftp.Server.get_paths(connection, path)
+    if same_file:
+        assert virtual == pathlib.PurePosixPath("/private folder/secret.txt")
+        assert real == base_path.resolve() / "private folder" / "secret.txt"
+    else:
+        assert virtual == pathlib.PurePosixPath("/")
+        assert real == base_path
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names, which only windows understands")
+@pytest.mark.asyncio
+async def test_get_paths_windows_short_name(tmp_path):
+    import ctypes
+
+    base_path = tmp_path / "base"
+    (base_path / "private folder").mkdir(parents=True)
+    buffer = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.GetShortPathNameW(str(base_path / "private folder"), buffer, 1024)
+    short_name = pathlib.Path(buffer.value).name
+    if short_name == "private folder":
+        pytest.skip("no short names on this disk")
+    connection = make_real_connection(base_path)
+    real, virtual = aioftp.Server.get_paths(connection, f"/{short_name}/secret.txt")
+    assert virtual == pathlib.PurePosixPath("/private folder/secret.txt")
+    assert real == base_path.resolve() / "private folder" / "secret.txt"
 
 
 @pytest.mark.asyncio

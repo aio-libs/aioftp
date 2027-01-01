@@ -1282,15 +1282,14 @@ class Client(BaseClient):
                     await file_out.write(block)
         elif await self.is_dir(source):
             await self.path_io.mkdir(destination_path, parents=True, exist_ok=True)
+            resolved_destination_path = self.path_io.resolve(destination_path)
             for name, info in await self.list(source):
                 destination_current = destination_path / name.relative_to(source)
-                resolved_destination_current = destination_path
-                for part in destination_current.relative_to(destination_path).parts:
-                    if part == "..":
-                        resolved_destination_current = resolved_destination_current.parent
-                    else:
-                        resolved_destination_current /= part
-                if not resolved_destination_current.is_relative_to(destination_path):
+                resolved_destination_current = self.path_io.resolve(destination_current)
+                if (
+                    not resolved_destination_current.is_relative_to(resolved_destination_path)
+                    or ".." in resolved_destination_current.relative_to(resolved_destination_path).parts
+                ):
                     raise ValueError("Parent directory traversal is not allowed")
 
                 if info["type"] in ("file", "dir"):

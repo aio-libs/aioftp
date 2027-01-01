@@ -245,6 +245,20 @@ class AbstractPathIO(Generic[PathType], abc.ABC):
         Shared pathio state per server
         """
 
+    def resolve(self, path: PathType) -> PathType:
+        """
+        Make the path canonical for this file system: absolute, with no links,
+        ".." or other names of the same file in it. Server and client use it to
+        check, that path is inside of allowed directory. Does nothing by
+        default.
+
+        :param path: path to resolve
+        :type path: :py:class:`pathlib.PurePath`
+
+        :rtype: :py:class:`pathlib.PurePath`
+        """
+        return path
+
     @universal_exception
     @abc.abstractmethod
     async def exists(self, path: PathType) -> bool:
@@ -486,6 +500,9 @@ class PathIO(AbstractPathIO[Path]):
     Blocking path io. Directly based on :py:class:`pathlib.Path` methods.
     """
 
+    def resolve(self, path: Path) -> Path:
+        return path.resolve()
+
     @universal_exception
     async def exists(self, path: Path) -> bool:
         return path.exists()
@@ -624,6 +641,10 @@ class AsyncPathIO(AbstractPathIO[Path]):
     ) -> None:
         super().__init__(timeout, connection, state)
         self.executor = executor
+
+    def resolve(self, path: Path) -> Path:
+        # not in executor, since it is called from sync code
+        return path.resolve()
 
     @universal_exception
     @with_timeout

@@ -1104,18 +1104,19 @@ class Server:
                 resolved_virtual_path /= part
         base_path: Path = connection.user.base_path
         real_path = base_path / str(resolved_virtual_path.relative_to("/"))
-        if not real_path.is_relative_to(base_path):
-            real_path = base_path
-        resolved_real_path = base_path
-        for part in real_path.relative_to(base_path).parts:
-            if part == "..":
-                resolved_real_path = resolved_real_path.parent
-            else:
-                resolved_real_path /= part
-        if not resolved_real_path.is_relative_to(base_path):
-            resolved_real_path = base_path
+        path_io = connection.path_io
+        try:
+            # ask the file system where the path really is, so links, ".." and
+            # other names of the same file can't lead out of base path
+            resolved_base_path = path_io.resolve(base_path)
+            resolved_real_path = path_io.resolve(real_path)
+            relative = resolved_real_path.relative_to(resolved_base_path)
+        except (OSError, RuntimeError, ValueError):
+            return base_path, PurePosixPath("/")
+        # on windows "name:stream" is a part of the file or directory "name"
+        if ".." in relative.parts or (os.name == "nt" and any(":" in part for part in relative.parts)):
+            return base_path, PurePosixPath("/")
         # rebuild virtual path based on real path
-        relative = resolved_real_path.relative_to(base_path)
         sanitized = maybe_sanitize_windows_path(PurePosixPath(relative))
         resolved_virtual_path = PurePosixPath("/") / sanitized
         return resolved_real_path, resolved_virtual_path
