@@ -1,4 +1,6 @@
 import contextlib
+from pathlib import PurePosixPath
+from unittest.mock import patch
 
 import pytest
 
@@ -306,3 +308,19 @@ async def test_rename_over_exists(path_io, temp_dir):
     await path_io.mkdir(source)
     await path_io.mkdir(destination)
     await path_io.rename(source, destination)
+
+
+@pytest.mark.asyncio
+async def test_memory_path_io_under_windows():
+    with patch("os.name", "nt"):
+        io = aioftp.MemoryPathIO()
+        destination = PurePosixPath("C:/ftp")
+        await io.mkdir(destination, parents=True)
+
+        file_path = destination / "download.bin"
+        async with io.open(file_path, mode="wb") as file:
+            await file.write(b"data")
+
+        assert await io.is_file(file_path)
+        async with io.open(file_path, mode="rb") as file:
+            assert await file.read() == b"data"
