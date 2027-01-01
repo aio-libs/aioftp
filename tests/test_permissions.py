@@ -1,5 +1,6 @@
 import asyncio
 import pathlib
+from unittest.mock import patch
 
 import pytest
 
@@ -189,7 +190,7 @@ async def test_path_permissions_checks_every_permission(
 @pytest.mark.asyncio
 async def test_default_permissions_allow_everything():
     user = aioftp.User()
-    permission = await user.get_permissions("/foo/bar")
+    permission = await user.get_permissions(pathlib.PurePosixPath("/foo/bar"))
     assert permission.readable
     assert permission.writable
 
@@ -197,10 +198,10 @@ async def test_default_permissions_allow_everything():
 @pytest.mark.asyncio
 async def test_uncovered_path_denied():
     user = aioftp.User(permissions=[aioftp.Permission("/foo")])
-    permission = await user.get_permissions("/foo/bar")
+    permission = await user.get_permissions(pathlib.PurePosixPath("/foo/bar"))
     assert permission.readable
     assert permission.writable
-    permission = await user.get_permissions("/bar")
+    permission = await user.get_permissions(pathlib.PurePosixPath("/bar"))
     assert not permission.readable
     assert not permission.writable
 
@@ -259,3 +260,12 @@ async def test_pipelined_user_does_not_change_pending_command_permissions(
         assert codes == {"550", "331"}
         await pair.client.command("PASS bar", "230")
         assert await pair.server_paths_exists("/foo/secret.txt")
+
+
+@pytest.mark.asyncio
+async def test_windows_mixed_case_permission():
+    with patch("os.name", "nt"):
+        permissions = [aioftp.Permission("/"), aioftp.Permission("/Hidden", readable=False)]
+    user = aioftp.User(permissions=permissions)
+    with patch("os.name", "nt"):
+        assert not await user.is_path_readable(pathlib.PurePosixPath("/Hidden"))

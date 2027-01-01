@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import itertools
 import pathlib
+from unittest.mock import patch
 
 import pytest
 
@@ -264,5 +265,36 @@ async def test_get_paths_windows_traverse():
         connection,
         pathlib.PurePosixPath("foo\\bar\\..\\admin\\secret.txt"),
     )
-    assert virtual == pathlib.PurePosixPath("/foo\\bar\\..\\admin\\secret.txt")
+    assert virtual == pathlib.PurePosixPath("/foo/admin/secret.txt")
     assert real == base_path / "foo" / "admin" / "secret.txt"
+
+    real, virtual = aioftp.Server.get_paths(
+        connection,
+        pathlib.PurePosixPath("/C:\\x"),
+    )
+    assert virtual == pathlib.PurePosixPath("/")
+    assert real == base_path
+
+    with patch("os.name", "nt"):
+        origin = pathlib.PurePosixPath("/PaTh. /FiLe.TxT..  ..")
+        real, virtual = aioftp.Server.get_paths(
+            connection,
+            origin,
+        )
+        print(real, virtual)
+        assert virtual == pathlib.PurePosixPath("/path/file.txt")
+        assert real.parts == base_path.parts + origin.parts[1:]
+
+
+@pytest.mark.asyncio
+async def test_maybe_sanitize_windows_path():
+    with patch("os.name", "nt"):
+        p = pathlib.PurePosixPath("/a/../B/c")
+        assert aioftp.maybe_sanitize_windows_path(p) == pathlib.PurePosixPath("/a/../b/c")
+        p = pathlib.PurePosixPath("/PaTh. /FiLe.TxT..  ..")
+        assert aioftp.maybe_sanitize_windows_path(p) == pathlib.PurePosixPath("/path/file.txt")
+
+    p = pathlib.PurePosixPath("/a/../B/c")
+    assert aioftp.maybe_sanitize_windows_path(p) == p
+    p = pathlib.PurePosixPath("/PaTh. /FiLe.TxT..  ..")
+    assert aioftp.maybe_sanitize_windows_path(p) == p

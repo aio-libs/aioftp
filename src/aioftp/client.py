@@ -1240,7 +1240,7 @@ class Client(BaseClient):
     async def download(
         self,
         source: PathLike,
-        destination: PathLike = "",
+        destination: str | Path = "",
         *,
         write_into: bool = False,
         block_size: int = DEFAULT_BLOCK_SIZE,
@@ -1254,8 +1254,7 @@ class Client(BaseClient):
         :param source: source path of file or directory on server side
         :type source: :py:class:`str` or :py:class:`pathlib.PurePosixPath`
 
-        :param destination: destination path of file or directory on client
-            side
+        :param destination: destination path of file or directory on client side
         :type destination: :py:class:`str` or :py:class:`pathlib.Path`
 
         :param write_into: write source into destination (if you want download
@@ -1284,11 +1283,20 @@ class Client(BaseClient):
         elif await self.is_dir(source):
             await self.path_io.mkdir(destination_path, parents=True, exist_ok=True)
             for name, info in await self.list(source):
-                full = PurePosixPath(destination_path / name.relative_to(source))
+                destination_current = destination_path / name.relative_to(source)
+                resolved_destination_current = destination_path
+                for part in destination_current.relative_to(destination_path).parts:
+                    if part == "..":
+                        resolved_destination_current = resolved_destination_current.parent
+                    else:
+                        resolved_destination_current /= part
+                if not resolved_destination_current.is_relative_to(destination_path):
+                    raise ValueError("Parent directory traversal is not allowed")
+
                 if info["type"] in ("file", "dir"):
                     await self.download(
-                        name,
-                        full,
+                        source=name,
+                        destination=resolved_destination_current,
                         write_into=True,
                         block_size=block_size,
                     )

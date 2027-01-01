@@ -1,4 +1,5 @@
 import pathlib
+from unittest.mock import patch
 
 import pytest
 
@@ -48,3 +49,15 @@ async def test_resolving_double_dots(pair_factory):
         await f()
         await pair.client.change_directory("/a/../b/..")
         await f()
+
+
+@pytest.mark.asyncio
+async def test_current_directory_windows(pair_factory, Server):
+    async with pair_factory() as pair:
+        with patch("os.name", "nt"):
+            cwd = await pair.client.get_current_directory()
+            assert cwd == pathlib.PurePosixPath("/")
+            await pair.client.make_directory("MixedCase")
+            await pair.client.change_directory("MixedCase")
+            paths = await pair.client.list()
+            assert len(paths) == 0

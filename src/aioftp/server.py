@@ -22,6 +22,7 @@ from .common import (
     StreamIO,
     StreamThrottle,
     ThrottleStreamIO,
+    maybe_sanitize_windows_path,
     setlocale,
     wrap_with_container,
 )
@@ -63,7 +64,7 @@ class Permission:
         readable: bool = True,
         writable: bool = True,
     ) -> None:
-        self.path = PurePosixPath(path)
+        self.path = maybe_sanitize_windows_path(PurePosixPath(path))
         self.readable = readable
         self.writable = writable
 
@@ -134,7 +135,7 @@ class User:
         self.login = login
         self.password = password
         self.base_path = Path(base_path)
-        self.home_path = PurePosixPath(home_path)
+        self.home_path = maybe_sanitize_windows_path(PurePosixPath(home_path))
         if not self.home_path.is_absolute():
             raise errors.PathIsNotAbsolute(home_path)
         self.permissions: Sequence[Permission] = permissions or [Permission()]
@@ -142,21 +143,20 @@ class User:
         self.read_speed_limit = read_speed_limit
         self.write_speed_limit = write_speed_limit
         self.read_speed_limit_per_connection = read_speed_limit_per_connection
-        # damn 80 symbols
         self.write_speed_limit_per_connection = write_speed_limit_per_connection
 
-    async def get_permissions(self, path: str | PurePosixPath) -> Permission:
+    async def get_permissions(self, path: PurePosixPath) -> Permission:
         """
         Return nearest parent permission for `path`. When no permission covers
         `path` at all, access is denied, so an explicit, but incomplete
         permission list can't silently grant more than it describes.
 
         :param path: path which permission you want to know
-        :type path: :py:class:`str` or :py:class:`pathlib.PurePosixPath`
+        :type path: :py:class:`pathlib.PurePosixPath`
 
         :rtype: :py:class:`aioftp.Permission`
         """
-        path = PurePosixPath(path)
+        path = maybe_sanitize_windows_path(path)
         parents = filter(lambda p: p.is_parent(path), self.permissions)
         permissions = min(
             parents,
@@ -165,7 +165,7 @@ class User:
         )
         return permissions
 
-    async def is_path_readable(self, path: str | PurePosixPath) -> bool:
+    async def is_path_readable(self, path: PurePosixPath) -> bool:
         permissions = await self.get_permissions(path)
         return permissions.readable
 
@@ -546,9 +546,7 @@ class PathPermissions:
             **kwargs: PathPermissionsParamSpec.kwargs,
         ) -> PathPermissionsReturnType | bool:
             real_path, virtual_path = cls.get_paths(connection, rest)
-            current_permission = await connection.user.get_permissions(
-                virtual_path,
-            )
+            current_permission = await connection.user.get_permissions(virtual_path)
             for permission in self.permissions:
                 if not getattr(current_permission, permission):
                     connection.response("550", "permission denied")
@@ -1104,8 +1102,10 @@ class Server:
                 resolved_virtual_path = resolved_virtual_path.parent
             else:
                 resolved_virtual_path /= part
-        base_path = connection.user.base_path
+        base_path: Path = connection.user.base_path
         real_path = base_path / str(resolved_virtual_path.relative_to("/"))
+        if not real_path.is_relative_to(base_path):
+            real_path = base_path
         resolved_real_path = base_path
         for part in real_path.relative_to(base_path).parts:
             if part == "..":
@@ -1114,7 +1114,10 @@ class Server:
                 resolved_real_path /= part
         if not resolved_real_path.is_relative_to(base_path):
             resolved_real_path = base_path
-            resolved_virtual_path = PurePosixPath("/")
+        # rebuild virtual path based on real path
+        relative = resolved_real_path.relative_to(base_path)
+        sanitized = maybe_sanitize_windows_path(PurePosixPath(relative))
+        resolved_virtual_path = PurePosixPath("/") / sanitized
         return resolved_real_path, resolved_virtual_path
 
     async def greeting(self, connection: Connection) -> bool:

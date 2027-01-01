@@ -3,35 +3,39 @@ import asyncio
 import collections
 import functools
 import locale
+import os
 import socket
 import ssl
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, MutableMapping
 from contextlib import contextmanager
+from pathlib import PurePosixPath
 from typing import Any, Generic, ParamSpec, Protocol, Self, TypeVar, overload
 
 __all__ = (
-    "with_timeout",
-    "StreamIO",
-    "Throttle",
-    "StreamThrottle",
-    "ThrottleStreamIO",
-    "END_OF_LINE",
-    "DEFAULT_BLOCK_SIZE",
-    "wrap_with_container",
-    "AsyncStreamIterator",
     "AbstractAsyncLister",
-    "AsyncListerMixin",
     "async_enterable",
+    "AsyncListerMixin",
+    "AsyncStreamIterator",
+    "Code",
+    "Connection",
+    "DEFAULT_ACCOUNT",
+    "DEFAULT_BLOCK_SIZE",
+    "DEFAULT_PASSWORD",
     "DEFAULT_PORT",
     "DEFAULT_USER",
-    "DEFAULT_PASSWORD",
-    "DEFAULT_ACCOUNT",
+    "END_OF_LINE",
+    "maybe_sanitize_windows_path",
+    "sanitize_windows_path",
     "setlocale",
     "SSLSessionBoundContext",
-    "Code",
+    "StreamIO",
+    "StreamThrottle",
+    "Throttle",
+    "ThrottleStreamIO",
+    "with_timeout",
     "wrap_into_codes",
-    "Connection",
+    "wrap_with_container",
 )
 
 END_OF_LINE = "\r\n"
@@ -864,3 +868,20 @@ class Connection(collections.defaultdict[str, asyncio.Future[Any]]):
     def __delattr__(self, name: str) -> None:
         if name in self:
             self.pop(name)
+
+
+def sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
+    resolved_parts = []
+    for part in path.parts:
+        if part != "..":
+            part = part.rstrip(". ")
+        part = part.lower()
+        resolved_parts.append(part)
+    resolved_path = PurePosixPath(*resolved_parts)
+    return resolved_path
+
+
+def maybe_sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
+    if os.name == "nt":
+        path = sanitize_windows_path(path)
+    return path

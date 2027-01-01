@@ -31,6 +31,7 @@ from .common import (
     AbstractAsyncLister,
     AsyncStreamIterator,
     Connection,
+    maybe_sanitize_windows_path,
     with_timeout,
 )
 from .errors import PathIOError
@@ -813,7 +814,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
         cwd: str | PurePosixPath | None = None,
     ) -> None:
         super().__init__(timeout=timeout, connection=connection)
-        self.cwd = PurePosixPath(cwd or "/")
+        self.cwd = maybe_sanitize_windows_path(PurePosixPath(cwd or "/"))
         if state is None:
             self.fs = [Node("dir", "/", content=[])]
         else:
@@ -834,7 +835,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
     def get_node(self, path: PurePosixPath) -> Node | None:
         nodes: list[Node] | io.BytesIO = self.fs
         node = None
-        path = self._absolute(path)
+        path = maybe_sanitize_windows_path(self._absolute(path))
         for part in path.parts:
             if not isinstance(nodes, list):
                 return None
@@ -862,22 +863,22 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
 
     @universal_exception
     async def mkdir(self, path: PurePosixPath, *, parents: bool = False, exist_ok: bool = False) -> None:
-        path_ = self._absolute(path)
-        node = self.get_node(path_)
+        path = maybe_sanitize_windows_path(self._absolute(path))
+        node = self.get_node(path)
         if node:
             if node.type != "dir" or not exist_ok:
                 raise FileExistsError
         elif not parents:
-            parent = self.get_node(path_.parent)
+            parent = self.get_node(path.parent)
             if parent is None:
                 raise FileNotFoundError
             if isinstance(parent.content, io.BytesIO):
                 raise NotADirectoryError
-            node = Node("dir", path_.name, content=[])
+            node = Node("dir", path.name, content=[])
             parent.content.append(node)
         else:
             nodes: list[Node] | io.BytesIO = self.fs
-            for part in path_.parts:
+            for part in path.parts:
                 if isinstance(nodes, list):
                     for node in nodes:
                         if node.name == part:
@@ -892,6 +893,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
 
     @universal_exception
     async def rmdir(self, path: PurePosixPath) -> None:
+        path = maybe_sanitize_windows_path(path)
         node = self.get_node(path)
         if node is None:
             raise FileNotFoundError
@@ -912,6 +914,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
 
     @universal_exception
     async def unlink(self, path: PurePosixPath) -> None:
+        path = maybe_sanitize_windows_path(path)
         node = self.get_node(path)
         if node is None:
             raise FileNotFoundError
@@ -947,6 +950,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
                 except StopIteration:
                     raise StopAsyncIteration
 
+        path = maybe_sanitize_windows_path(path)
         return Lister(timeout=self.timeout)
 
     @universal_exception
@@ -975,6 +979,7 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
         path: PurePosixPath,
         mode: "OpenBinaryMode" = "rb",
     ) -> io.BytesIO:
+        path = maybe_sanitize_windows_path(path)
         if mode == "rb":
             node = self.get_node(path)
             if node is None:
@@ -1034,6 +1039,8 @@ class MemoryPathIO(AbstractPathIO[PurePosixPath]):
 
     @universal_exception
     async def rename(self, source: PurePosixPath, destination: PurePosixPath) -> PurePosixPath:
+        source = maybe_sanitize_windows_path(source)
+        destination = maybe_sanitize_windows_path(destination)
         if source != destination:
             sparent = self.get_node(source.parent)
             dparent = self.get_node(destination.parent)
