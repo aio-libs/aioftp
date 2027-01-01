@@ -1112,8 +1112,12 @@ class Server:
                 resolved_real_path = resolved_real_path.parent
             else:
                 resolved_real_path /= part
-        # on windows joining a part like "C:.." drops the drive and leaves ".."
-        if not resolved_real_path.is_relative_to(base_path) or ".." in resolved_real_path.relative_to(base_path).parts:
+        if not resolved_real_path.is_relative_to(base_path):
+            resolved_real_path = base_path
+        parts = resolved_real_path.relative_to(base_path).parts
+        # on windows joining a part like "C:.." drops the drive and leaves "..",
+        # and "file.txt::$DATA" is another name for "file.txt"
+        if ".." in parts or (os.name == "nt" and any(":" in part for part in parts)):
             resolved_real_path = base_path
         # rebuild virtual path based on real path
         relative = resolved_real_path.relative_to(base_path)

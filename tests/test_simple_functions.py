@@ -305,6 +305,26 @@ async def test_get_paths_windows_drive_with_double_dots(path):
     assert virtual == pathlib.PurePosixPath("/")
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/secret.txt::$DATA",
+        "/private::$INDEX_ALLOCATION/secret.txt",
+        "/private:$I30:$INDEX_ALLOCATION/secret.txt",
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_paths_windows_stream_names(path):
+    base_path = pathlib.PureWindowsPath("C:\\ftp")
+    user = aioftp.User()
+    user.base_path = base_path
+    connection = aioftp.Connection(current_directory=pathlib.PurePosixPath("/"), user=user)
+    with patch("os.name", "nt"):
+        real, virtual = aioftp.Server.get_paths(connection, path)
+    assert real == base_path
+    assert virtual == pathlib.PurePosixPath("/")
+
+
 @pytest.mark.asyncio
 async def test_maybe_sanitize_windows_path():
     with patch("os.name", "nt"):
