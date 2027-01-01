@@ -284,3 +284,12 @@ async def test_get_paths_windows_traverse():
         print(real, virtual)
         assert virtual == pathlib.PurePosixPath("/path/file.txt")
         assert real.parts == base_path.parts + origin.parts[1:]
+
+
+@pytest.mark.asyncio
+async def test_maybe_sanitize_windows_path():
+    with patch("os.name", "nt"):
+        p = pathlib.PurePosixPath("/a/../b/c")
+        assert aioftp.maybe_sanitize_windows_path(p) == p
+        p = pathlib.PurePosixPath("/PaTh. /FiLe.TxT..  ..")
+        assert aioftp.maybe_sanitize_windows_path(p) == pathlib.PurePosixPath("/path/file.txt")

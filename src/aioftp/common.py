@@ -13,27 +13,28 @@ from pathlib import PurePosixPath
 from typing import Any, Generic, ParamSpec, Protocol, Self, TypeVar, overload
 
 __all__ = (
-    "with_timeout",
-    "StreamIO",
-    "Throttle",
-    "StreamThrottle",
-    "ThrottleStreamIO",
-    "END_OF_LINE",
-    "DEFAULT_BLOCK_SIZE",
-    "wrap_with_container",
-    "AsyncStreamIterator",
     "AbstractAsyncLister",
-    "AsyncListerMixin",
     "async_enterable",
+    "AsyncListerMixin",
+    "AsyncStreamIterator",
+    "Code",
+    "Connection",
+    "DEFAULT_ACCOUNT",
+    "DEFAULT_BLOCK_SIZE",
+    "DEFAULT_PASSWORD",
     "DEFAULT_PORT",
     "DEFAULT_USER",
-    "DEFAULT_PASSWORD",
-    "DEFAULT_ACCOUNT",
+    "END_OF_LINE",
+    "maybe_sanitize_windows_path",
     "setlocale",
     "SSLSessionBoundContext",
-    "Code",
+    "StreamIO",
+    "StreamThrottle",
+    "Throttle",
+    "ThrottleStreamIO",
+    "with_timeout",
     "wrap_into_codes",
-    "Connection",
+    "wrap_with_container",
 )
 
 END_OF_LINE = "\r\n"
@@ -874,7 +875,8 @@ def maybe_sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
 
     resolved_parts = []
     for part in path.parts:
-        part = part.rstrip(". ").lower()
+        if part != "..":
+            part = part.rstrip(". ").lower()
         resolved_parts.append(part)
     resolved_path = PurePosixPath(*resolved_parts)
     return resolved_path
