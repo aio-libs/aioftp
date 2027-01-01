@@ -26,6 +26,7 @@ __all__ = (
     "DEFAULT_USER",
     "END_OF_LINE",
     "maybe_sanitize_windows_path",
+    "sanitize_windows_path",
     "setlocale",
     "SSLSessionBoundContext",
     "StreamIO",
@@ -869,14 +870,18 @@ class Connection(collections.defaultdict[str, asyncio.Future[Any]]):
             self.pop(name)
 
 
-def maybe_sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
-    if os.name != "nt":
-        return PurePosixPath(path)
-
+def sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
     resolved_parts = []
     for part in path.parts:
         if part != "..":
-            part = part.rstrip(". ").lower()
+            part = part.rstrip(". ")
+        part = part.lower()
         resolved_parts.append(part)
     resolved_path = PurePosixPath(*resolved_parts)
     return resolved_path
+
+
+def maybe_sanitize_windows_path(path: PurePosixPath) -> PurePosixPath:
+    if os.name == "nt":
+        path = sanitize_windows_path(path)
+    return path
