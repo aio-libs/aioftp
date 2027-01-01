@@ -255,8 +255,15 @@ async def test_stat_mlst(pair_factory):
             )
 
 
+@pytest.mark.parametrize(
+    ("name", "destination"),
+    [
+        ("..\\admin\\secret.txt", "/user"),
+        ("x\\C:..\\C:..\\admin\\secret.txt", "C:/user"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_server_parent_directory_on_download(pair_factory, Client):
+async def test_server_parent_directory_on_download(pair_factory, Client, name, destination):
     async with pair_factory(
         client=Client(
             path_io_factory=aioftp.MemoryPathIO,
@@ -265,7 +272,7 @@ async def test_server_parent_directory_on_download(pair_factory, Client):
         assert len(pair.server.connections) == 1
         connection = next(iter(pair.server.connections.values()))
         path_io: aioftp.MemoryPathIO = connection.path_io
-        p = PurePosixPath("/..\\admin\\secret.txt")
+        p = PurePosixPath("/") / name
         async with path_io.open(p, "wb") as f:
             await f.write(b"secret")
 
@@ -274,4 +281,4 @@ async def test_server_parent_directory_on_download(pair_factory, Client):
             patch("aioftp.server.Path", PurePosixPath),
             pytest.raises(ValueError),
         ):
-            await pair.client.download("/", "/user")
+            await pair.client.download("/", destination)
