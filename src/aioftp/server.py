@@ -143,21 +143,20 @@ class User:
         self.read_speed_limit = read_speed_limit
         self.write_speed_limit = write_speed_limit
         self.read_speed_limit_per_connection = read_speed_limit_per_connection
-        # damn 80 symbols
         self.write_speed_limit_per_connection = write_speed_limit_per_connection
 
-    async def get_permissions(self, path: str | PurePosixPath) -> Permission:
+    async def get_permissions(self, path: PurePosixPath) -> Permission:
         """
         Return nearest parent permission for `path`. When no permission covers
         `path` at all, access is denied, so an explicit, but incomplete
         permission list can't silently grant more than it describes.
 
         :param path: path which permission you want to know
-        :type path: :py:class:`str` or :py:class:`pathlib.PurePosixPath`
+        :type path: :py:class:`pathlib.PurePosixPath`
 
         :rtype: :py:class:`aioftp.Permission`
         """
-        path = PurePosixPath(path)
+        path = maybe_sanitize_windows_path(path)
         parents = filter(lambda p: p.is_parent(path), self.permissions)
         permissions = min(
             parents,
@@ -166,7 +165,7 @@ class User:
         )
         return permissions
 
-    async def is_path_readable(self, path: str | PurePosixPath) -> bool:
+    async def is_path_readable(self, path: PurePosixPath) -> bool:
         permissions = await self.get_permissions(path)
         return permissions.readable
 
@@ -547,9 +546,7 @@ class PathPermissions:
             **kwargs: PathPermissionsParamSpec.kwargs,
         ) -> PathPermissionsReturnType | bool:
             real_path, virtual_path = cls.get_paths(connection, rest)
-            current_permission = await connection.user.get_permissions(
-                virtual_path,
-            )
+            current_permission = await connection.user.get_permissions(virtual_path)
             for permission in self.permissions:
                 if not getattr(current_permission, permission):
                     connection.response("550", "permission denied")
